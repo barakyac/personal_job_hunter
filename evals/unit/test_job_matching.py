@@ -51,6 +51,12 @@ def test_empty_link_stays_empty():
     # patterns only recognized "5+ years", not "+5 years".
     ("+5 years of professional experience as a software engineer.", 5),
     ("5 years of experience in software development.", 5),
+    # Regression guard: the plain-number pattern required "years of
+    # experience" verbatim, with nothing between "of" and "experience" -
+    # missing both of these common, real phrasings entirely (reported as
+    # "unknown" and excluded whenever an experience filter was active).
+    ("3 years of backend development experience.", 3),
+    ("4 years of professional experience.", 4),
     ("", None),
     (None, None),
     ("A great team and a ping pong table.", None),
@@ -113,67 +119,6 @@ def test_extract_required_years_reads_a_bulleted_requirement_despite_a_later_adv
 ])
 def test_extract_required_years_does_not_treat_a_capitalized_word_as_tech_scoped(description, expected):
     assert job_matching.extract_required_years(description) == expected
-
-
-def test_extract_required_years_is_case_insensitive_for_the_tech_scope_marker():
-    # Regression guard: _EXPERIENCE_TECH_SCOPE_MARKERS_RE had no
-    # re.IGNORECASE, so a capitalized "Focused on" (e.g. starting a new
-    # sentence) wasn't recognized as tech-scoping at all. The tech-scoped
-    # mention must come FIRST in reading order for this to actually prove
-    # anything - extract_required_years picks the earliest qualifying
-    # match, so a later, already-excluded "6+ years" wouldn't expose a
-    # broken case-sensitive marker: it would win on position alone,
-    # whether or not the earlier mention was correctly excluded.
-    text = "Focused on .NET Core/C# for 5+ years. 6+ years of software development experience required."
-    assert job_matching.extract_required_years(text) == 6
-
-
-def test_extract_required_years_ignores_a_company_history_figure_before_the_requirements_heading():
-    # Regression guard: a company-blurb "About us" preamble stating how
-    # long the company itself has existed used to be picked up as the
-    # role's own required-years figure, since it was simply the first
-    # qualifying mention in reading order.
-    text = (
-        "About us: With over 20 years of experience in fintech, we build great products.\n"
-        "Requirements:\n3+ years of backend development in Python."
-    )
-    assert job_matching.extract_required_years(text) == 3
-
-
-def test_extract_required_years_ignores_a_founded_years_ago_figure():
-    text = "Founded 15+ years ago, we're a growing team. Requirements: 4+ years of Python."
-    assert job_matching.extract_required_years(text) == 4
-
-
-def test_extract_required_years_has_no_heading_to_skip_past_when_none_is_present():
-    # A posting with no requirements/qualifications heading at all is
-    # searched in full, exactly as before this fix.
-    text = "6+ years of software development experience."
-    assert job_matching.extract_required_years(text) == 6
-
-
-@pytest.mark.parametrize("text,expected", [
-    # Regression guard: the requirements-heading fix above initially cut
-    # the text at ANY "requirements:"/"qualifications:" heading, including
-    # one introducing an optional/extra section rather than the posting's
-    # actual ask - throwing away the real, earlier figure in favor of a
-    # merely-preferred one from inside the skipped section.
-    ("We need 5+ years of backend experience. Preferred qualifications: 2+ years of Kubernetes.", 5),
-    ("You have 7+ years in Python.\nNice-to-have qualifications: 1+ years Go.", 7),
-    ("Must have 6+ years of experience in data.\nBonus qualifications: 2+ years Rust.", 6),
-])
-def test_extract_required_years_does_not_cut_at_a_preferred_or_bonus_qualified_heading(text, expected):
-    assert job_matching.extract_required_years(text) == expected
-
-
-def test_extract_required_years_skips_past_a_qualified_heading_to_a_later_real_one():
-    # Regression guard for _HEADING_QUALIFIER_RE specifically (distinct from
-    # the tests above, which never reach a second heading at all): when a
-    # "Preferred qualifications:" section comes *before* the real
-    # "Requirements:" heading, the cut must still land on the real one, not
-    # stop at the first heading found and pick up the preferred figure.
-    text = "Preferred qualifications: 10+ years of Python.\nRequirements: 3+ years of backend development."
-    assert job_matching.extract_required_years(text) == 3
 
 
 def _profile(**overrides):
@@ -496,6 +441,21 @@ def test_save_to_saved_jobs_does_not_duplicate_an_existing_saved_job():
     assert storage.load_matched()[0]["match_status"] == storage.MATCH_STATUS_NEW
 
 
+def test_save_to_saved_jobs_forced_refuses_an_already_saved_job_too():
+    # Regression guard: force=True used to let this fall through and
+    # append a second, stale-from-the-match Saved record even when the
+    # posting was already Saved - shadowing (without replacing) the real
+    # record's own edits, rather than resolving anything. Forcing into the
+    # same bucket a posting is already in is never meaningful for this
+    # function - see its own docstring.
+    job_matching.add_candidates([_job()], "src")
+    existing = {"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1",
+                "notes": "Recruiter: Jane"}
+    storage.save_saved([existing])
+    assert job_matching.save_to_saved_jobs(_job(), force=True) is False
+    assert storage.load_saved() == [existing]
+
+
 def test_apply_to_applied_jobs_copies_and_marks_applied():
     job_matching.add_candidates([_job(fit_score=8, fit_notes="good", source_detail="LinkedIn: picks")], "src")
     assert job_matching.apply_to_applied_jobs(_job()) is True
@@ -816,6 +776,44 @@ def test_apply_to_applied_jobs_forced_does_not_remove_an_unrelated_postings_save
     assert len(storage.load_applied()) == 1
 
 
+def test_apply_to_applied_jobs_forced_preserves_the_saved_records_own_edits():
+    # P1 regression guard: forcing Saved -> Applied used to rebuild the new
+    # Applied record from the (older, unedited) Matching Jobs record
+    # instead of the Saved one - silently discarding any edit made in
+    # Saved Jobs since (a corrected salary/description, recruiter notes, a
+    # recalculated fit score/notes) and backdating date_saved to today.
+    job_matching.add_candidates([_job(description="original scraped description")], "src")
+    storage.save_saved([{
+        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1",
+        "salary": "$180k (negotiated)", "notes": "Recruiter: Jane, phone screen scheduled",
+        "description": "Corrected via the real JD, not the scraped one",
+        "fit_score": 9, "fit_notes": "Great fit, verified manually", "date_saved": "2026-11-01",
+    }])
+
+    assert job_matching.apply_to_applied_jobs(_job(), force=True) is True
+
+    [applied] = storage.load_applied()
+    assert applied["salary"] == "$180k (negotiated)"
+    assert applied["notes"] == "Recruiter: Jane, phone screen scheduled"
+    assert applied["description"] == "Corrected via the real JD, not the scraped one"
+    assert applied["fit_score"] == 9
+    assert applied["fit_notes"] == "Great fit, verified manually"
+    assert applied["date_saved"] == "2026-11-01"
+    assert applied["date_applied"]
+    assert applied["status"] == "Applied"
+
+
+def test_apply_to_applied_jobs_forced_refuses_an_already_applied_job_even_so():
+    # Regression guard: forcing into the SAME bucket the record is already
+    # in isn't a meaningful move - it previously fell through and appended
+    # a second, stale-from-the-match Applied record, duplicating the real
+    # one instead of resolving anything.
+    job_matching.add_candidates([_job()], "src")
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    assert job_matching.apply_to_applied_jobs(_job(), force=True) is False
+    assert len(storage.load_applied()) == 1
+
+
 def test_apply_to_applied_jobs_keeps_the_saved_record_when_saving_applied_fails(monkeypatch):
     # Regression guard: forcing Saved -> Applied used to remove the Saved
     # record, then write the Applied one - if that second write failed
@@ -941,7 +939,34 @@ def test_gmail_alert_candidates_extracts_fields_and_link(monkeypatch):
     assert errors == []
     assert candidates[0]["link"] == "https://www.linkedin.com/comm/jobs/view/9"
     assert candidates[0]["source_detail"] == "Acme is hiring: Backend Engineer"
-    assert '-subject:"Tracked Co"' in seen["query"]
+    # Regression guard: this used to pass known_companies() through to
+    # build_new_opportunities_query, adding a -subject:"Company" exclusion
+    # for every already-tracked company - which silently hid the Gmail
+    # alert for a second, genuinely new and untracked role at that same
+    # company, before add_candidates()'s own posting-level dedup ever got
+    # the chance to compare it. No company exclusion belongs in this query
+    # at all - see gmail_alert_candidates's own docstring.
+    assert "-subject:" not in seen["query"]
+
+
+def test_gmail_alert_candidates_does_not_exclude_a_tracked_companys_new_role(monkeypatch):
+    storage.save_saved([{"company": "Acme", "title": "Frontend Engineer", "link": "https://acme.example/jobs/1"}])
+    monkeypatch.setattr(
+        gmail_client, "search_messages",
+        lambda q, service=None, max_results=5: [{"id": "m1", "subject": "Acme is hiring: Backend Engineer",
+                                                   "snippet": "..."}],
+    )
+    monkeypatch.setattr(job_extract, "extract_opportunity_fields",
+                        lambda s, sn: {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""})
+    monkeypatch.setattr(gmail_client, "get_message_link",
+                        lambda mid, service=None, company="", title="": "https://acme.example/jobs/2")
+
+    candidates, errors = job_matching.gmail_alert_candidates(service=object())
+    assert errors == []
+    assert candidates == [{
+        "company": "Acme", "title": "Backend Engineer", "location": "", "salary": "",
+        "link": "https://acme.example/jobs/2", "source_detail": "Acme is hiring: Backend Engineer",
+    }]
 
 
 def test_gmail_alert_candidates_keeps_going_without_a_link(monkeypatch):

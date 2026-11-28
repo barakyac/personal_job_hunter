@@ -93,13 +93,18 @@ _HEADING_QUALIFIER_RE = re.compile(
 # Matches the shapes postings actually use for a required-years figure:
 # "5+ years", "3-5 years"/"3 to 5 years" (only the lower bound matters -
 # see extract_required_years), "minimum of 5 years"/"at least 5 years", and
-# a plain "5 years" as a fallback for postings that drop the "+".
+# a plain "5 years" as a fallback for postings that drop the "+". The last
+# pattern allows a few words between "of" and "experience" ("5 years of
+# backend development experience", "4 years of professional experience") -
+# requiring them to sit directly adjacent, as the literal "years of
+# experience" wording did, missed both of those common, real phrasings
+# entirely.
 _EXPERIENCE_YEARS_PATTERNS = [
     re.compile(r"(\d{1,2})\s*\+\s*years?", re.IGNORECASE),           # "5+ years"
     re.compile(r"\+\s*(\d{1,2})\s*years?", re.IGNORECASE),           # "+5 years" (leading plus)
     re.compile(r"(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*\+?\s*years?", re.IGNORECASE),
     re.compile(r"(?:minimum(?:\s+of)?|at least|min\.?)\s*(\d{1,2})\s*years?", re.IGNORECASE),
-    re.compile(r"(\d{1,2})\s*years?\s+of\s+experience", re.IGNORECASE),
+    re.compile(r"(\d{1,2})\s*years?\s+of\s+(?:\w+\s+){0,3}experience\b", re.IGNORECASE),
 ]
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.;\n])\s+")
 
@@ -263,21 +268,33 @@ def extract_required_years(description: str) -> int | None:
     - Picks whichever qualifying mention appears first in reading order,
       on the assumption postings state the headline requirement before any
       narrower caveat.
-    - Ignores everything before the first requirements/qualifications
-      heading not itself qualified by "preferred"/"bonus"/"nice-to-have"/
-      etc - see _REQUIREMENTS_HEADING_RE and _HEADING_QUALIFIER_RE. A
-      heading that *is* so qualified ("Preferred qualifications:") marks
-      an optional/extra section, not the posting's actual ask, so it's
-      skipped in favor of a later, unqualified heading, or left as part of
-      the full searched text if no unqualified heading exists at all.
+    - Drops the entire section under a heading qualified by "preferred"/
+      "bonus"/"nice-to-have"/etc ("Preferred qualifications:") wherever it
+      falls - not just when a later, unqualified heading exists to fall
+      back on: a qualified heading's own section is never the posting's
+      actual ask, so a figure under it (even as the *only* heading in the
+      text) must never be read as required just because nothing else was
+      left to exclude it. Then ignores everything before the first
+      surviving (unqualified) heading, if any, dropping any "About us"
+      preamble the same way. See _REQUIREMENTS_HEADING_RE and
+      _HEADING_QUALIFIER_RE.
     """
     if not description:
         return None
-    for heading in _REQUIREMENTS_HEADING_RE.finditer(description):
-        line_start = description.rfind("\n", 0, heading.start()) + 1
-        if not _HEADING_QUALIFIER_RE.search(description[line_start:heading.start()]):
-            description = description[heading.start():]
-            break
+    headings = list(_REQUIREMENTS_HEADING_RE.finditer(description))
+    if headings:
+        kept, cursor = [], 0
+        for i, heading in enumerate(headings):
+            line_start = description.rfind("\n", 0, heading.start()) + 1
+            if _HEADING_QUALIFIER_RE.search(description[line_start:heading.start()]):
+                section_end = headings[i + 1].start() if i + 1 < len(headings) else len(description)
+                kept.append(description[cursor:heading.start()])
+                cursor = section_end
+        kept.append(description[cursor:])
+        description = "".join(kept)
+        remaining_heading = _REQUIREMENTS_HEADING_RE.search(description)
+        if remaining_heading:
+            description = description[remaining_heading.start():]
     best_years, best_pos, offset = None, None, 0
     for sentence in _SENTENCE_SPLIT_RE.split(description):
         sentence_start = offset
@@ -518,7 +535,11 @@ def save_to_saved_jobs(record: dict, force: bool = False) -> bool:
     force=True: Applied -> Saved is a backward stage move (the user is
     further along than "merely saved"), and nothing should be able to
     force that - mark_status_from_reality() is the only way to resolve
-    that conflict."""
+    that conflict. Already being in Saved is never force-able either way,
+    for the mirror-image reason: there's nothing to move, and forcing it
+    would just append a second, stale-from-the-match Saved record that
+    shadows (without replacing) the real one's own edits - mark_status_
+    from_reality() (sync the label, no copy) is the right tool there too."""
     records = storage.load_matched()
     idx = _find_index(records, record)
     if idx is None:
@@ -526,9 +547,7 @@ def save_to_saved_jobs(record: dict, force: bool = False) -> bool:
     match = records[idx]
     others = [r for i, r in enumerate(records) if i != idx]
     where = find_tracked(match, matched=others)
-    if where == "applied":
-        return False
-    if where == "saved" and not force:
+    if where in ("saved", "applied"):
         return False
 
     saved = storage.load_saved()
@@ -569,12 +588,18 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
     mark the match Applied. Writes and changes nothing, returning False,
     when the posting is already tracked (Saved or Applied) and `force`
     isn't set - see save_to_saved_jobs for why this doesn't guess on its
-    own which bucket is right.
+    own which bucket is right. Already being in Applied is never force-able
+    either way: there's nothing to move, only a duplicate Applied record to
+    avoid creating.
 
     Forcing from "saved" moves the existing Saved Jobs record rather than
-    copying it - Saved -> Applied is a forward move for one real job, not
-    two separate tracked postings, so the old Saved record is removed once
-    the Applied one exists."""
+    copying the Matching Jobs one - not just because Saved -> Applied is a
+    forward move for one real job, not two separate tracked postings, but
+    because the Saved record, not the older match, is the one that may
+    carry the user's own edits since it was saved (a corrected salary or
+    description, recruiter notes, a fit score/notes recalculated there) -
+    rebuilding the Applied record from the stale match instead silently
+    discarded all of that, a bug this fixed."""
     records = storage.load_matched()
     idx = _find_index(records, record)
     if idx is None:
@@ -582,10 +607,12 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
     match = records[idx]
     others = [r for i, r in enumerate(records) if i != idx]
     where = find_tracked(match, matched=others)
-    if where in ("saved", "applied") and not force:
+    if where == "applied":
+        return False
+    if where == "saved" and not force:
         return False
 
-    saved, saved_idx = None, None
+    saved, saved_idx, source = None, None, match
     if where == "saved":
         saved = storage.load_saved()
         # _find_corresponding, not _find_index's plainer company+title
@@ -596,32 +623,43 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
         saved_idx = _find_corresponding(saved, match)
         if saved_idx is None:
             return False
+        source = saved[saved_idx]
 
     applied = storage.load_applied()
-    source_line = f"Found via {match.get('source', '')}"
-    if match.get("source_detail"):
-        source_line += f": {match['source_detail']}"
     today = dt.date.today().isoformat()
+    if source is match:
+        notes = f"Found via {match.get('source', '')}"
+        if match.get("source_detail"):
+            notes += f": {match['source_detail']}"
+        date_saved = today
+    else:
+        # The Saved record's own notes/date_saved, not freshly regenerated
+        # from the match - regenerating here would overwrite whatever the
+        # user actually wrote in Saved Jobs (recruiter notes, etc.) with a
+        # generic "Found via ..." line, and backdate when it was really
+        # first saved to today.
+        notes = source.get("notes", "")
+        date_saved = source.get("date_saved") or today
     applied.append({
-        "company": match.get("company", ""),
-        "title": match.get("title", ""),
-        "link": match.get("link", ""),
-        "location": match.get("location", ""),
-        "salary": match.get("salary", ""),
-        "date_saved": today,
+        "company": source.get("company", ""),
+        "title": source.get("title", ""),
+        "link": source.get("link", ""),
+        "location": source.get("location", ""),
+        "salary": source.get("salary", ""),
+        "date_saved": date_saved,
         "date_applied": today,
         "status": "Applied",
         "rejected_from_stage": "",
-        "notes": source_line,
+        "notes": notes,
         "call_notes": "",
-        "description": match.get("description", ""),
-        "fit_score": match.get("fit_score"),
-        "fit_notes": match.get("fit_notes", ""),
-        "fit_matched": match.get("fit_matched", ""),
-        "fit_required_gaps": match.get("fit_required_gaps", ""),
-        "fit_preferred_gaps": match.get("fit_preferred_gaps", ""),
-        "fit_unknowns": match.get("fit_unknowns", ""),
-        "required_years_min": match.get("required_years_min"),
+        "description": source.get("description", ""),
+        "fit_score": source.get("fit_score"),
+        "fit_notes": source.get("fit_notes", ""),
+        "fit_matched": source.get("fit_matched", ""),
+        "fit_required_gaps": source.get("fit_required_gaps", ""),
+        "fit_preferred_gaps": source.get("fit_preferred_gaps", ""),
+        "fit_unknowns": source.get("fit_unknowns", ""),
+        "required_years_min": source.get("required_years_min"),
     })
     storage.save_applied(applied)
     # Only remove the old Saved record once the Applied one is actually
@@ -668,19 +706,26 @@ def score_matches(records_to_score: list[dict], on_progress=None, model: str = o
     return errors
 
 
-def known_companies() -> list[str]:
-    return [r.get("company", "") for r in storage.load_saved() + storage.load_applied()]
-
-
 def gmail_alert_candidates(
     service=None, newer_than_days: int = 14, max_results: int = 20, on_progress=None
 ) -> tuple[list[dict], list[str]]:
     """Turn recent LinkedIn/Glassdoor job-alert emails into candidates.
     Reuses Mail Inbox's own pieces: the same alert query, the same
     subject-first field extraction, and the same one-message body read to
-    pull out the posting link. Returns (candidates, errors)."""
+    pull out the posting link. Returns (candidates, errors).
+
+    Deliberately doesn't pass build_new_opportunities_query any companies
+    to exclude by subject - unlike Mail Inbox's own _scan_opportunities,
+    which has no further dedup and so excludes by company there to avoid
+    clutter, every candidate this returns still goes through
+    add_candidates()'s own find_tracked() posting-level dedup (by link,
+    falling back to company+title) before being added. Excluding a whole
+    company by subject here, instead, silently hid a second, genuinely new
+    and untracked role at a company already tracked for a different one -
+    the alert for it was never even fetched to get the chance to be
+    compared posting-by-posting."""
     service = service or gmail_client.get_service()
-    query = gmail_client.build_new_opportunities_query(known_companies(), newer_than_days=newer_than_days)
+    query = gmail_client.build_new_opportunities_query(newer_than_days=newer_than_days)
     messages = gmail_client.search_messages(query, service=service, max_results=max_results)
     candidates, errors = [], []
     for n, msg in enumerate(messages):
