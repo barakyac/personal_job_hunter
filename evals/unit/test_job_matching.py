@@ -121,6 +121,89 @@ def test_extract_required_years_does_not_treat_a_capitalized_word_as_tech_scoped
     assert job_matching.extract_required_years(description) == expected
 
 
+def test_extract_required_years_is_case_insensitive_for_the_tech_scope_marker():
+    # Regression guard: _EXPERIENCE_TECH_SCOPE_MARKERS_RE had no
+    # re.IGNORECASE, so a capitalized "Focused on" (e.g. starting a new
+    # sentence) wasn't recognized as tech-scoping at all. The tech-scoped
+    # mention must come FIRST in reading order for this to actually prove
+    # anything - extract_required_years picks the earliest qualifying
+    # match, so a later, already-excluded "6+ years" wouldn't expose a
+    # broken case-sensitive marker: it would win on position alone,
+    # whether or not the earlier mention was correctly excluded.
+    text = "Focused on .NET Core/C# for 5+ years. 6+ years of software development experience required."
+    assert job_matching.extract_required_years(text) == 6
+
+
+def test_extract_required_years_ignores_a_company_history_figure_before_the_requirements_heading():
+    # Regression guard: a company-blurb "About us" preamble stating how
+    # long the company itself has existed used to be picked up as the
+    # role's own required-years figure, since it was simply the first
+    # qualifying mention in reading order.
+    text = (
+        "About us: With over 20 years of experience in fintech, we build great products.\n"
+        "Requirements:\n3+ years of backend development in Python."
+    )
+    assert job_matching.extract_required_years(text) == 3
+
+
+def test_extract_required_years_ignores_a_founded_years_ago_figure():
+    text = "Founded 15+ years ago, we're a growing team. Requirements: 4+ years of Python."
+    assert job_matching.extract_required_years(text) == 4
+
+
+def test_extract_required_years_has_no_heading_to_skip_past_when_none_is_present():
+    # A posting with no requirements/qualifications heading at all is
+    # searched in full, exactly as before this fix.
+    text = "6+ years of software development experience."
+    assert job_matching.extract_required_years(text) == 6
+
+
+@pytest.mark.parametrize("text,expected", [
+    # Regression guard: the requirements-heading fix above initially cut
+    # the text at ANY "requirements:"/"qualifications:" heading, including
+    # one introducing an optional/extra section rather than the posting's
+    # actual ask - throwing away the real, earlier figure in favor of a
+    # merely-preferred one from inside the skipped section.
+    ("We need 5+ years of backend experience. Preferred qualifications: 2+ years of Kubernetes.", 5),
+    ("You have 7+ years in Python.\nNice-to-have qualifications: 1+ years Go.", 7),
+    ("Must have 6+ years of experience in data.\nBonus qualifications: 2+ years Rust.", 6),
+])
+def test_extract_required_years_does_not_cut_at_a_preferred_or_bonus_qualified_heading(text, expected):
+    assert job_matching.extract_required_years(text) == expected
+
+
+def test_extract_required_years_skips_past_a_qualified_heading_to_a_later_real_one():
+    # Regression guard for _HEADING_QUALIFIER_RE specifically (distinct from
+    # the tests above, which never reach a second heading at all): when a
+    # "Preferred qualifications:" section comes *before* the real
+    # "Requirements:" heading, the cut must still land on the real one, not
+    # stop at the first heading found and pick up the preferred figure.
+    text = "Preferred qualifications: 10+ years of Python.\nRequirements: 3+ years of backend development."
+    assert job_matching.extract_required_years(text) == 3
+
+
+def test_extract_required_years_ignores_a_qualified_headings_figure_with_no_other_heading():
+    # Regression guard: when a "Preferred qualifications:" heading is the
+    # ONLY heading in the text, there's no later unqualified heading to
+    # fall back on - the qualified heading's own figure must still be
+    # excluded rather than left in place (the clause/sentence-scoped
+    # preference-marker check alone doesn't see "Preferred" across the
+    # heading's own line break).
+    text = "Preferred qualifications:\n5+ years of backend development"
+    assert job_matching.extract_required_years(text) is None
+
+
+def test_extract_required_years_drops_a_qualified_section_wherever_it_falls():
+    # A qualified section between two real ones is dropped too, not just
+    # one that's merely in the way of the first real heading.
+    text = (
+        "Preferred qualifications: 2+ years of Kubernetes.\n"
+        "Requirements: 6+ years of backend experience.\n"
+        "Additional requirements: 10+ years of leadership."
+    )
+    assert job_matching.extract_required_years(text) == 6
+
+
 def _profile(**overrides):
     return {**storage.DEFAULT_MATCH_PROFILE, **overrides}
 
