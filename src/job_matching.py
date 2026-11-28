@@ -58,6 +58,37 @@ _CLAUSE_SPLIT_RE = re.compile(r"[,\n]\s*")
 # exactly this.
 _EXPERIENCE_TECH_SCOPE_MARKERS_RE = re.compile(
     r"\bfocused on\b|\bspecifically (?:in|with)\b",
+    re.IGNORECASE,
+)
+# A requirements/qualifications heading marks where a posting's actual ask
+# starts - everything before it is typically "About us" company-blurb
+# preamble, which can state its own years-in-business figure ("With over 20
+# years of experience in fintech...", "Founded 15+ years ago...") that must
+# never be mistaken for the role's own required-years figure. When one of
+# these headings is found, only the text from it onward is searched; a
+# posting with no such heading (most of the short, single-paragraph ones)
+# is searched in full, as before.
+_REQUIREMENTS_HEADING_RE = re.compile(
+    r"\b(?:requirements?|qualifications?|what\s+you(?:'ll|\s+will)\s+(?:bring|need)|"
+    r"must[\s-]haves?|minimum\s+qualifications?|who\s+you\s+are)\s*:",
+    re.IGNORECASE,
+)
+# A heading qualified by one of these on the same line, however many other
+# words sit in between ("Preferred qualifications:", "Preferred Skills and
+# Qualifications:", "Nice-to-have qualifications:") introduces an optional/
+# extra section, not the posting's actual ask - the opposite of what
+# _REQUIREMENTS_HEADING_RE is looking for. Checked against the heading's
+# own line only, up to the heading match (see extract_required_years), not
+# baked into _REQUIREMENTS_HEADING_RE itself as a lookbehind (a lookbehind's
+# alternatives must all be the same fixed width in Python's re) and not a
+# plain fixed-size lookback window either - a window wide enough to reach
+# across several words ("Preferred Skills and Qualifications:") is also
+# wide enough to wrongly reach up into an unrelated *previous* line (e.g. a
+# benefits bullet ending in "...performance bonus" right above a real
+# "Requirements:" heading), since whitespace (\s) matches a newline too.
+_HEADING_QUALIFIER_RE = re.compile(
+    r"\b(?:preferred|nice[\s-]to[\s-]have|bonus|desired|additional|optional)\b[^\n.:;]*$",
+    re.IGNORECASE,
 )
 # Matches the shapes postings actually use for a required-years figure:
 # "5+ years", "3-5 years"/"3 to 5 years" (only the lower bound matters -
@@ -103,13 +134,21 @@ def find_tracked(candidate: dict, matched: list[dict] | None = None) -> str | No
     only when at least one side has no link to go by. Two records that each
     carry a real, different link are two distinct postings (one company can
     have several open roles with the same title), not a duplicate of each
-    other, however alike their company+title look."""
+    other, however alike their company+title look.
+
+    Checks "applied" before "saved" - a posting tracked in both (e.g.
+    applied to outside the app while an older Saved copy still exists) must
+    report the furthest-along bucket, never the earlier one: callers
+    (mark_status_from_reality, the conflict dialog) use this to decide what
+    a match's status tag should say, and reporting "saved" here would let
+    an already-applied posting get relabeled backward - see this project's
+    rule that a status move never regresses to an earlier pipeline stage."""
     link = canonical_link(candidate.get("link", ""))
     identity = _identity(candidate)
     has_identity = all(identity)
     groups = [
-        ("saved", storage.load_saved()),
         ("applied", storage.load_applied()),
+        ("saved", storage.load_saved()),
         ("matched", storage.load_matched() if matched is None else matched),
     ]
     for where, records in groups:
@@ -224,9 +263,21 @@ def extract_required_years(description: str) -> int | None:
     - Picks whichever qualifying mention appears first in reading order,
       on the assumption postings state the headline requirement before any
       narrower caveat.
+    - Ignores everything before the first requirements/qualifications
+      heading not itself qualified by "preferred"/"bonus"/"nice-to-have"/
+      etc - see _REQUIREMENTS_HEADING_RE and _HEADING_QUALIFIER_RE. A
+      heading that *is* so qualified ("Preferred qualifications:") marks
+      an optional/extra section, not the posting's actual ask, so it's
+      skipped in favor of a later, unqualified heading, or left as part of
+      the full searched text if no unqualified heading exists at all.
     """
     if not description:
         return None
+    for heading in _REQUIREMENTS_HEADING_RE.finditer(description):
+        line_start = description.rfind("\n", 0, heading.start()) + 1
+        if not _HEADING_QUALIFIER_RE.search(description[line_start:heading.start()]):
+            description = description[heading.start():]
+            break
     best_years, best_pos, offset = None, None, 0
     for sentence in _SENTENCE_SPLIT_RE.split(description):
         sentence_start = offset

@@ -59,8 +59,8 @@ a scan never floods it:
   plus one per target company (optionally combined with your titles, to
   find openings at a specific company), through SerpAPI's `google_jobs`
   engine. Set `SERPAPI_API_KEY` in `.env` or `.streamlit/secrets.toml`.
-  Google's own Custom Search JSON API is closed to new customers and shuts
-  down on January 1, 2027, so it isn't used.
+  Google's own Custom Search JSON API is closed to new customers and never
+  returned structured job listings anyway, so it isn't used.
 - **Claude in Chrome.** Ask Claude to "find matching jobs". The
   `find-matching-jobs` skill (`.claude/skills/`) has it browse LinkedIn's
   "Top job picks for you", LinkedIn search and Google in your own signed-in

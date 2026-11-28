@@ -43,7 +43,10 @@ def main(argv: list[str] | None = None) -> dict:
     args = parser.parse_args(argv)
 
     if args.json:
-        jobs = json.loads(Path(args.json).read_text(encoding="utf-8"))
+        try:
+            jobs = json.loads(Path(args.json).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            parser.error(f"could not read --json {args.json!r}: {exc}")
         if not isinstance(jobs, list):
             parser.error("--json must contain a list of job objects")
     elif args.company or args.link:

@@ -21,7 +21,10 @@ filters and fit scoring.
    both are empty, read the user's LinkedIn profile at
    `https://www.linkedin.com/in/me/` (headline, location, About, top skills)
    and propose titles and a location. Save them on the Matching Jobs page,
-   or write `data/match_profile.json` once the user agrees.
+   or write just those proposed titles/location directly to
+   `data/match_profile.json` once the user agrees - `company_careers_urls`
+   is the one field in this file you never hand-edit, even here; that's
+   always through `scripts/set_company_careers_url.py` (step 7).
    The experience bounds describe which *postings* to collect - never the
    user's own experience, and never a reason to change how honestly fit
    scoring (step 10's auto-score pass) reports a real gap between the
@@ -126,9 +129,10 @@ filters and fit scoring.
    and one whose required years couldn't be determined at all is *also*
    skipped (reported as `experience_unknown`) rather than guessed at either
    way. Whatever required-years figure it did extract is stamped onto the
-   match as `required_years_min`, which the resume/posting fit score (step
-   9's auto-score pass) then weighs explicitly and names in its evaluation notes - this
-   changes nothing about how that score judges the resume itself.
+   match as `required_years_min`, which the resume/posting fit score (this
+   step's own auto-score pass) then weighs explicitly and names in its
+   evaluation notes - this changes nothing about how that score judges the
+   resume itself.
 11. **Report** how many were added or skipped - already-tracked, excluded
     by keywords, outside the experience range, and experience-unclear are
     four different reasons, not one - and how many postings you skipped

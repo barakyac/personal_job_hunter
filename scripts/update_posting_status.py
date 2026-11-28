@@ -70,7 +70,11 @@ def main(argv: list[str] | None = None) -> None:
 
     before = records[idx].get("posting_status")
     job_matching.apply_posting_check(records[idx], RESULTS[args.result], dt.date.today().isoformat())
-    saver(records)
+    try:
+        saver(records)
+    except OSError as exc:
+        print(f"Could not save: {exc}", file=sys.stderr)
+        sys.exit(1)
 
     after = records[idx]["posting_status"]
     if args.result == "unknown" and after == before:

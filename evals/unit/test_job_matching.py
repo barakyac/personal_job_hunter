@@ -115,6 +115,67 @@ def test_extract_required_years_does_not_treat_a_capitalized_word_as_tech_scoped
     assert job_matching.extract_required_years(description) == expected
 
 
+def test_extract_required_years_is_case_insensitive_for_the_tech_scope_marker():
+    # Regression guard: _EXPERIENCE_TECH_SCOPE_MARKERS_RE had no
+    # re.IGNORECASE, so a capitalized "Focused on" (e.g. starting a new
+    # sentence) wasn't recognized as tech-scoping at all. The tech-scoped
+    # mention must come FIRST in reading order for this to actually prove
+    # anything - extract_required_years picks the earliest qualifying
+    # match, so a later, already-excluded "6+ years" wouldn't expose a
+    # broken case-sensitive marker: it would win on position alone,
+    # whether or not the earlier mention was correctly excluded.
+    text = "Focused on .NET Core/C# for 5+ years. 6+ years of software development experience required."
+    assert job_matching.extract_required_years(text) == 6
+
+
+def test_extract_required_years_ignores_a_company_history_figure_before_the_requirements_heading():
+    # Regression guard: a company-blurb "About us" preamble stating how
+    # long the company itself has existed used to be picked up as the
+    # role's own required-years figure, since it was simply the first
+    # qualifying mention in reading order.
+    text = (
+        "About us: With over 20 years of experience in fintech, we build great products.\n"
+        "Requirements:\n3+ years of backend development in Python."
+    )
+    assert job_matching.extract_required_years(text) == 3
+
+
+def test_extract_required_years_ignores_a_founded_years_ago_figure():
+    text = "Founded 15+ years ago, we're a growing team. Requirements: 4+ years of Python."
+    assert job_matching.extract_required_years(text) == 4
+
+
+def test_extract_required_years_has_no_heading_to_skip_past_when_none_is_present():
+    # A posting with no requirements/qualifications heading at all is
+    # searched in full, exactly as before this fix.
+    text = "6+ years of software development experience."
+    assert job_matching.extract_required_years(text) == 6
+
+
+@pytest.mark.parametrize("text,expected", [
+    # Regression guard: the requirements-heading fix above initially cut
+    # the text at ANY "requirements:"/"qualifications:" heading, including
+    # one introducing an optional/extra section rather than the posting's
+    # actual ask - throwing away the real, earlier figure in favor of a
+    # merely-preferred one from inside the skipped section.
+    ("We need 5+ years of backend experience. Preferred qualifications: 2+ years of Kubernetes.", 5),
+    ("You have 7+ years in Python.\nNice-to-have qualifications: 1+ years Go.", 7),
+    ("Must have 6+ years of experience in data.\nBonus qualifications: 2+ years Rust.", 6),
+])
+def test_extract_required_years_does_not_cut_at_a_preferred_or_bonus_qualified_heading(text, expected):
+    assert job_matching.extract_required_years(text) == expected
+
+
+def test_extract_required_years_skips_past_a_qualified_heading_to_a_later_real_one():
+    # Regression guard for _HEADING_QUALIFIER_RE specifically (distinct from
+    # the tests above, which never reach a second heading at all): when a
+    # "Preferred qualifications:" section comes *before* the real
+    # "Requirements:" heading, the cut must still land on the real one, not
+    # stop at the first heading found and pick up the preferred figure.
+    text = "Preferred qualifications: 10+ years of Python.\nRequirements: 3+ years of backend development."
+    assert job_matching.extract_required_years(text) == 3
+
+
 def _profile(**overrides):
     return {**storage.DEFAULT_MATCH_PROFILE, **overrides}
 
@@ -592,6 +653,18 @@ def test_update_posting_status_script_updates_saved():
     assert record["posting_checked_at"]
 
 
+def test_update_posting_status_script_matches_a_canonically_equal_link_for_saved():
+    # Same canonical-link matching as the "matched" kind (see above) - only
+    # ever exercised there until now, not for "saved".
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    update_posting_status.main([
+        "saved", "--company", "Acme",
+        "--link", "https://acme.example/jobs/1?utm_source=linkedin&trk=abc", "--result", "closed",
+    ])
+    [record] = storage.load_saved()
+    assert record["posting_status"] == storage.POSTING_STATUS_CLOSED
+
+
 # --- scripts/set_company_careers_url.py -------------------------------------
 
 def test_set_company_careers_url_script_records_url(capsys):
@@ -668,6 +741,17 @@ def test_tracked_elsewhere_reports_the_other_bucket():
 def test_tracked_elsewhere_is_none_when_not_tracked_anywhere():
     job_matching.add_candidates([_job()], "src")
     assert job_matching.tracked_elsewhere(_job()) is None
+
+
+def test_find_tracked_prefers_the_furthest_along_bucket_when_tracked_in_both():
+    # Regression guard: find_tracked() used to check "saved" before
+    # "applied", so a posting tracked in both (e.g. applied to outside the
+    # app while an older Saved copy still exists) reported "saved" - which
+    # let the conflict dialog relabel an already-applied posting back to
+    # merely Saved, moving it backward a pipeline stage.
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    assert job_matching.find_tracked(_job()) == "applied"
 
 
 def test_save_to_saved_jobs_does_not_copy_or_relabel_when_already_applied():
@@ -765,6 +849,17 @@ def test_mark_status_from_reality_syncs_the_label_without_copying():
 def test_mark_status_from_reality_is_false_when_not_tracked_anywhere():
     job_matching.add_candidates([_job()], "src")
     assert job_matching.mark_status_from_reality(_job()) is False
+
+
+def test_mark_status_from_reality_syncs_to_applied_not_saved_when_both_exist():
+    # Regression guard: find_tracked()'s saved-before-applied bug meant this
+    # synced to MATCH_STATUS_SAVED here, understating a posting the user had
+    # actually already applied to.
+    job_matching.add_candidates([_job()], "src")
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    assert job_matching.mark_status_from_reality(_job()) is True
+    assert storage.load_matched()[0]["match_status"] == storage.MATCH_STATUS_APPLIED
 
 
 def test_set_status_rejects_an_unknown_status():
@@ -944,6 +1039,16 @@ def test_search_jobs_requires_key(monkeypatch):
         job_search_client.search_jobs("backend")
 
 
+def test_is_configured_false_without_a_key(monkeypatch):
+    monkeypatch.delenv(job_search_client.API_KEY_ENV_VAR, raising=False)
+    assert job_search_client.is_configured() is False
+
+
+def test_is_configured_true_once_a_key_is_set(monkeypatch):
+    monkeypatch.setenv(job_search_client.API_KEY_ENV_VAR, "k")
+    assert job_search_client.is_configured() is True
+
+
 def test_search_jobs_sends_query_and_location(monkeypatch):
     monkeypatch.setenv(job_search_client.API_KEY_ENV_VAR, "k")
     captured = {}
@@ -999,6 +1104,30 @@ def test_add_match_script_json_file(tmp_path):
     counts = add_match.main(["--source", "google", "--json", str(path)])
     assert counts["added"] == 2 and counts["already_tracked"] == 1
     assert {r["source"] for r in storage.load_matched()} == {storage.MATCH_SOURCE_GOOGLE_CLAUDE}
+
+
+def test_add_match_script_reports_a_clear_error_for_unreadable_json(tmp_path, capsys):
+    # Regression guard: a bad --json path or malformed JSON used to crash
+    # with a bare traceback instead of a clear, actionable message.
+    path = tmp_path / "jobs.json"
+    path.write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        add_match.main(["--source", "google", "--json", str(path)])
+    assert "could not read --json" in capsys.readouterr().err
+
+
+def test_add_match_script_rejects_json_that_is_not_a_list(tmp_path, capsys):
+    path = tmp_path / "jobs.json"
+    path.write_text(json.dumps({"company": "Acme"}), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        add_match.main(["--source", "google", "--json", str(path)])
+    assert "must contain a list" in capsys.readouterr().err
+
+
+def test_add_match_script_requires_json_or_company_or_link(capsys):
+    with pytest.raises(SystemExit):
+        add_match.main(["--source", "google"])
+    assert "give --json, or at least --company or --link" in capsys.readouterr().err
 
 
 def test_add_match_script_reports_experience_filter_outcomes(tmp_path, capsys):

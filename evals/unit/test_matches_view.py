@@ -51,6 +51,29 @@ def test_empty_state_renders():
     assert any("No matches yet" in i.value for i in at.info)
 
 
+def test_warns_when_match_profile_file_is_corrupted():
+    # Regression guard: load_match_profile() silently resets a corrupted
+    # match_profile.json to defaults with no indication anything happened -
+    # a user whose settings were wiped by corruption would otherwise see an
+    # empty Search Settings form with no way to tell it apart from "never
+    # configured," and the first save would then destroy the backup too
+    # (see storage.save_match_profile's own guard against that half of it).
+    storage.data_dir().mkdir(parents=True, exist_ok=True)
+    (storage.data_dir() / "match_profile.json").write_bytes(b"\xff\xfe[")
+
+    at = AppTest.from_function(_render).run()
+
+    assert not at.exception
+    assert any("corrupted" in w.value for w in at.warning)
+
+
+def test_does_not_warn_when_match_profile_file_is_valid():
+    storage.save_match_profile({"titles": ["Backend Engineer"]})
+    at = AppTest.from_function(_render).run()
+    assert not at.exception
+    assert not any("corrupted" in w.value for w in at.warning)
+
+
 def test_new_matches_sorted_best_fit_first_and_dismissed_hidden():
     _seed()
     at = AppTest.from_function(_render).run()
@@ -132,6 +155,28 @@ def test_save_button_moves_match_to_saved_jobs():
     assert [r["company"] for r in storage.load_saved()] == ["High"]
 
 
+def test_save_button_shows_an_error_when_saving_fails_instead_of_crashing(monkeypatch):
+    # Regression guard: job_matching.save_to_saved_jobs's OSError (disk
+    # full, permissions) used to propagate straight out of this button's
+    # on-click handling with no try/except anywhere in the file, crashing
+    # the whole page instead of reporting the failure like every other
+    # save path here does (see _save_profile_safely).
+    _seed()
+
+    def fail_to_save(records):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(storage, "save_saved", fail_to_save)
+
+    at = AppTest.from_function(_render).run()
+    save_btn = next(b for b in at.button if b.key and b.key.startswith("match_save_"))
+    at = save_btn.click().run()
+
+    assert not at.exception
+    assert any("disk full" in e.value for e in at.error)
+    assert storage.load_matched()[0]["match_status"] == storage.MATCH_STATUS_NEW
+
+
 def test_apply_button_moves_match_to_applied_positions():
     _seed()
     at = AppTest.from_function(_render).run()
@@ -195,6 +240,65 @@ def test_apply_button_opens_a_conflict_dialog_instead_of_mislabeling_a_saved_mat
     ]
 
 
+def _render_sync_conflict_dialog():
+    # @st.dialog-decorated functions don't reliably stay "open" across a
+    # second AppTest rerun the way they persist in a real running app (the
+    # triggering button's own one-run "clicked" state is gone by then) -
+    # rendering the dialog function directly, unconditionally, every run
+    # sidesteps that AppTest limitation and still exercises its own
+    # button handlers exactly as the real dialog would.
+    from src import matches_view
+    record = {"company": "High", "title": "Backend", "link": "https://high.example"}
+    matches_view._conflict_dialog(record, "applied", "save")
+
+
+def _render_force_conflict_dialog():
+    from src import matches_view
+    record = {"company": "High", "title": "Backend", "link": "https://high.example"}
+    matches_view._conflict_dialog(record, "saved", "apply")
+
+
+def test_conflict_dialog_sync_button_shows_an_error_when_saving_fails(monkeypatch):
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "match_status": storage.MATCH_STATUS_NEW,
+    }])
+    storage.save_applied([{"company": "High", "title": "Backend", "link": "https://high.example"}])
+
+    def fail_to_save(records):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(storage, "save_matched", fail_to_save)
+
+    at = AppTest.from_function(_render_sync_conflict_dialog).run()
+    sync_btn = next(b for b in at.button if b.key and b.key.startswith("conflict_sync_"))
+    at = sync_btn.click().run()
+
+    assert not at.exception
+    assert any("disk full" in e.value for e in at.error)
+
+
+def test_conflict_dialog_force_button_shows_an_error_when_saving_fails(monkeypatch):
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "match_status": storage.MATCH_STATUS_NEW,
+    }])
+    storage.save_saved([{"company": "High", "title": "Backend", "link": "https://high.example"}])
+
+    def fail_to_save(records):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(storage, "save_applied", fail_to_save)
+
+    at = AppTest.from_function(_render_force_conflict_dialog).run()
+    force_btn = next(b for b in at.button if b.key and b.key.startswith("conflict_force_"))
+    at = force_btn.click().run()
+
+    assert not at.exception
+    assert any("disk full" in e.value for e in at.error)
+    assert storage.load_saved() == [{"company": "High", "title": "Backend", "link": "https://high.example"}]
+
+
 def test_same_bucket_conflict_dialog_does_not_offer_to_create_a_duplicate():
     # Regression test: "High" is tagged New in Matching Jobs but a separate
     # Applied record for the same company+title already exists (added some
@@ -252,6 +356,32 @@ def test_google_button_disabled_without_key(monkeypatch):
     assert at.button(key="match_search_google_btn").disabled
 
 
+def test_score_button_shows_an_error_when_saving_fails_instead_of_crashing(monkeypatch):
+    # _score()'s except block does its own progress/status_box cleanup
+    # before showing the error, unlike the other OSError-wrapped call
+    # sites in this file - worth its own test rather than relying on the
+    # Save button's test as representative.
+    from src import fit_analysis
+
+    storage.save_resume("Backend engineer, Python")
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
+    }])
+    monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None: {"fit_score": 9, "fit_notes": "ok"})
+
+    def fail_to_save(records):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(storage, "save_matched", fail_to_save)
+
+    at = AppTest.from_function(_render).run()
+    at = at.button(key="match_score_btn").click().run()
+
+    assert not at.exception
+    assert any("disk full" in e.value for e in at.error)
+
+
 def test_saving_profile_persists_lists():
     at = AppTest.from_function(_render).run()
     at.text_input(key="match_titles").set_value("Backend Engineer, AI Infrastructure Engineer")
@@ -271,6 +401,32 @@ def test_companies_persist_after_reload():
     storage.save_match_profile({**storage.DEFAULT_MATCH_PROFILE, "companies": ["Acme", "Globex"]})
     at = AppTest.from_function(_render).run()
     assert at.multiselect(key="match_companies").value == ["Acme", "Globex"]
+
+
+def test_removing_a_company_chip_drops_its_stored_careers_url_on_save():
+    storage.save_match_profile({
+        **storage.DEFAULT_MATCH_PROFILE, "companies": ["Acme", "Globex"],
+        "company_careers_urls": {"Acme": "https://acme.example/careers"},
+    })
+    at = AppTest.from_function(_render).run()
+    at.multiselect(key="match_companies").set_value(["Globex"])
+    at.button[[b.label for b in at.button].index("Save search settings")].click().run()
+
+    assert not at.exception
+    assert storage.load_match_profile()["company_careers_urls"] == {}
+
+
+def test_keeping_a_company_chip_preserves_its_stored_careers_url_on_save():
+    storage.save_match_profile({
+        **storage.DEFAULT_MATCH_PROFILE, "companies": ["Acme", "Globex"],
+        "company_careers_urls": {"Acme": "https://acme.example/careers"},
+    })
+    at = AppTest.from_function(_render).run()
+    at.multiselect(key="match_companies").set_value(["Acme", "Globex", "Initech"])
+    at.button[[b.label for b in at.button].index("Save search settings")].click().run()
+
+    assert not at.exception
+    assert storage.load_match_profile()["company_careers_urls"] == {"Acme": "https://acme.example/careers"}
 
 
 def test_saving_profile_persists_experience_bounds():

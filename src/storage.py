@@ -215,10 +215,36 @@ def save_matched(records: list[dict]) -> None:
     _save(_matched_file(), records)
 
 
+def match_profile_is_corrupted() -> bool:
+    """True when match_profile.json exists but isn't readable as a JSON
+    object - i.e. load_match_profile() just silently reset it to defaults.
+    Lets a caller like matches_view.render() warn the user about that
+    *before* they save, rather than letting them unknowingly overwrite
+    their real settings with the reset defaults - see load_match_profile's
+    own docstring for why it falls back instead of raising."""
+    if not _match_profile_file().exists():
+        return False
+    try:
+        with _match_profile_file().open("r", encoding="utf-8") as f:
+            stored = json.load(f)
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return True
+    return not isinstance(stored, dict)
+
+
 def load_match_profile() -> dict:
-    """What "matches your profile" means for searches: target titles, a
-    location and optional keywords. Every key is always present, even for
-    a file written before a key existed."""
+    """What "matches your profile" means for searches and for which already-
+    collected matches get shown: target titles/companies (plus any
+    discovered careers URL for each), a location, keyword includes/
+    excludes, required-experience bounds, and a minimum fit score. Every
+    key is always present, even for a file written before a key existed.
+
+    Falls back to defaults on a truncated/corrupt file (an interrupted
+    write, a full disk) rather than raising like _load() does, since
+    matches_view.render() calls this as the very first thing it does and a
+    corrupt profile must not take down the whole page - see
+    match_profile_is_corrupted() for how a caller can still detect and
+    report that this happened."""
     stored = {}
     if _match_profile_file().exists():
         try:
@@ -227,10 +253,6 @@ def load_match_profile() -> dict:
             if not isinstance(stored, dict):
                 stored = {}
         except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-            # A truncated/corrupt file (an interrupted write, a full disk)
-            # must not permanently break the whole Matching Jobs page, which
-            # calls this as the very first thing it does - fall back to
-            # defaults instead of letting the error propagate out of here.
             stored = {}
     return {**DEFAULT_MATCH_PROFILE, **{k: v for k, v in stored.items() if k in DEFAULT_MATCH_PROFILE}}
 
@@ -238,15 +260,35 @@ def load_match_profile() -> dict:
 def save_match_profile(profile: dict) -> None:
     data_dir().mkdir(parents=True, exist_ok=True)
     clean = {k: profile.get(k, v) for k, v in DEFAULT_MATCH_PROFILE.items()}
+    # Keep company_careers_urls in sync with companies here, not just in
+    # matches_view's own save handler, so every writer (the UI, scripts/
+    # set_company_careers_url.py, any future caller) gets the prune for
+    # free instead of only the one path that remembered to do it - a
+    # careers URL for a company no longer tracked is orphaned state nothing
+    # else would ever clean up.
+    clean["company_careers_urls"] = {
+        k: v for k, v in clean["company_careers_urls"].items() if k in clean["companies"]
+    }
     path = _match_profile_file()
-    # Same rolling-backup-before-overwrite insurance _save() gives every
-    # other record file, so a bad write here has the same recovery path.
     if path.exists():
         dest = backup_dir()
         dest.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, dest / path.name)
+        # Same rolling-backup-before-overwrite insurance _save() gives every
+        # other record file - but only when the current file is actually
+        # readable. Blindly copying it over backup_dir()'s copy would, on an
+        # already-corrupted file, destroy the last known-good backup (from
+        # before whatever corrupted the live file) with nothing to replace
+        # it, in the same moment we're about to overwrite the live file
+        # with fresh defaults too - see match_profile_is_corrupted().
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                json.load(f)
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+            pass
+        else:
+            shutil.copy2(path, dest / path.name)
     with path.open("w", encoding="utf-8") as f:
-        json.dump(clean, f, indent=2)
+        json.dump(clean, f, indent=2, default=str)
 
 
 def load_resume() -> str:

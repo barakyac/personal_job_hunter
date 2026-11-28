@@ -78,10 +78,15 @@ def _conflict_dialog(record: dict, where: str, intent: str) -> None:
     )
     if st.button(f"Keep it in {bucket} (just fix the label here)", key=f"conflict_sync_{key}",
                  use_container_width=True):
-        if job_matching.mark_status_from_reality(record):
-            st.rerun()
+        try:
+            synced = job_matching.mark_status_from_reality(record)
+        except OSError as exc:
+            st.error(f"Could not save: {exc}")
         else:
-            st.error(not_found_msg)
+            if synced:
+                st.rerun()
+            else:
+                st.error(not_found_msg)
     if bucket == target:
         st.caption(f"It's already in {bucket}, so adding it again would just create a duplicate record there.")
     elif where == "applied" and intent == "save":
@@ -89,14 +94,18 @@ def _conflict_dialog(record: dict, where: str, intent: str) -> None:
             f"It's already in {bucket} - adding it to {target} would move it backward, so that's not offered here."
         )
     elif st.button(f"Also add it to {target}", key=f"conflict_force_{key}", use_container_width=True):
-        if intent == "save":
-            ok = job_matching.save_to_saved_jobs(record, force=True)
+        try:
+            if intent == "save":
+                forced = job_matching.save_to_saved_jobs(record, force=True)
+            else:
+                forced = job_matching.apply_to_applied_jobs(record, force=True)
+        except OSError as exc:
+            st.error(f"Could not save: {exc}")
         else:
-            ok = job_matching.apply_to_applied_jobs(record, force=True)
-        if ok:
-            st.rerun()
-        else:
-            st.error(not_found_msg)
+            if forced:
+                st.rerun()
+            else:
+                st.error(not_found_msg)
 
 
 def _row_key(record: dict) -> str:
@@ -212,18 +221,14 @@ def _render_profile_editor(profile: dict) -> None:
                 if min_years is not None and max_years is not None and min_years > max_years:
                     st.error("Min years must be less than or equal to Max years.")
                 else:
-                    new_companies = [c.strip() for c in companies if c.strip()]
+                    # company_careers_urls is pruned to match `companies`
+                    # inside storage.save_match_profile() itself, so a chip
+                    # removed here doesn't leave an orphaned careers URL
+                    # behind - see scripts/set_company_careers_url.py.
                     _save_profile_safely({
                         **profile,
                         "titles": _split_list(titles),
-                        "companies": new_companies,
-                        # Drop any careers URL recorded for a company that's
-                        # no longer tracked, so removing a chip doesn't leave
-                        # an orphaned entry behind - see
-                        # scripts/set_company_careers_url.py.
-                        "company_careers_urls": {
-                            k: v for k, v in profile["company_careers_urls"].items() if k in new_companies
-                        },
+                        "companies": [c.strip() for c in companies if c.strip()],
                         "location": location.strip(),
                         "keywords": _split_list(keywords),
                         "exclude_keywords": _split_list(excludes),
@@ -268,7 +273,11 @@ def _scan_gmail(profile: dict) -> None:
     for error in errors:
         st.warning(error)
     with st.spinner("Scoring new matches..."):
-        counts = job_matching.add_candidates(candidates, storage.MATCH_SOURCE_GMAIL, profile)
+        try:
+            counts = job_matching.add_candidates(candidates, storage.MATCH_SOURCE_GMAIL, profile)
+        except OSError as exc:
+            st.error(f"Could not save the new matches: {exc}")
+            return
     _report(counts, "job-alert emails")
 
 
@@ -285,7 +294,11 @@ def _search_google(profile: dict) -> None:
             except job_search_client.JobSearchError as exc:
                 st.warning(f"{query}: {exc}")
     with st.spinner("Scoring new matches..."):
-        counts = job_matching.add_candidates(candidates, storage.MATCH_SOURCE_GOOGLE, profile)
+        try:
+            counts = job_matching.add_candidates(candidates, storage.MATCH_SOURCE_GOOGLE, profile)
+        except OSError as exc:
+            st.error(f"Could not save the new matches: {exc}")
+            return
     _report(counts, "Google Jobs")
 
 
@@ -300,7 +313,13 @@ def _score(targets: list[dict]) -> None:
         status_box.text(f"Scoring {job.get('company', '?')} - {job.get('title', '')}...")
         progress.progress(n / max(total, 1))
 
-    errors = job_matching.score_matches(targets, on_progress=on_progress)
+    try:
+        errors = job_matching.score_matches(targets, on_progress=on_progress)
+    except OSError as exc:
+        progress.empty()
+        status_box.empty()
+        st.error(f"Could not save scores: {exc}")
+        return
     progress.empty()
     status_box.empty()
     for error in errors:
@@ -396,36 +415,58 @@ def _render_card(record: dict) -> None:
                         conflict = job_matching.tracked_elsewhere(record)
                         if conflict:
                             _conflict_dialog(record, conflict, "save")
-                        elif job_matching.save_to_saved_jobs(record):
-                            st.toast(f"Saved {record.get('company') or 'job'} to Saved Jobs.")
-                            st.rerun()
                         else:
-                            st.error("Couldn't find this match anymore - it may have been removed.")
+                            try:
+                                saved_ok = job_matching.save_to_saved_jobs(record)
+                            except OSError as exc:
+                                st.error(f"Could not save: {exc}")
+                            else:
+                                if saved_ok:
+                                    st.toast(f"Saved {record.get('company') or 'job'} to Saved Jobs.")
+                                    st.rerun()
+                                else:
+                                    st.error("Couldn't find this match anymore - it may have been removed.")
             with apply_col:
                 if status == storage.MATCH_STATUS_NEW:
                     if st.button("Add to Applications", key=f"match_apply_{key}", type="primary"):
                         conflict = job_matching.tracked_elsewhere(record)
                         if conflict:
                             _conflict_dialog(record, conflict, "apply")
-                        elif job_matching.apply_to_applied_jobs(record):
-                            st.toast(f"Added {record.get('company') or 'job'} to Applied Positions.")
-                            st.rerun()
                         else:
-                            st.error("Couldn't find this match anymore - it may have been removed.")
+                            try:
+                                applied_ok = job_matching.apply_to_applied_jobs(record)
+                            except OSError as exc:
+                                st.error(f"Could not save: {exc}")
+                            else:
+                                if applied_ok:
+                                    st.toast(f"Added {record.get('company') or 'job'} to Applied Positions.")
+                                    st.rerun()
+                                else:
+                                    st.error("Couldn't find this match anymore - it may have been removed.")
             with dismiss_col:
                 if status == storage.MATCH_STATUS_DISMISSED:
                     if st.button("", key=f"match_restore_{key}", icon=":material/restore:",
                                  help="Restore to New"):
-                        if job_matching.set_status(record, storage.MATCH_STATUS_NEW):
-                            st.rerun()
+                        try:
+                            restored = job_matching.set_status(record, storage.MATCH_STATUS_NEW)
+                        except OSError as exc:
+                            st.error(f"Could not save: {exc}")
                         else:
-                            st.error("Couldn't find this match anymore - it may have been removed.")
+                            if restored:
+                                st.rerun()
+                            else:
+                                st.error("Couldn't find this match anymore - it may have been removed.")
                 elif status == storage.MATCH_STATUS_NEW:
                     if st.button("", key=f"match_dismiss_{key}", icon=":material/close:", help="Dismiss"):
-                        if job_matching.set_status(record, storage.MATCH_STATUS_DISMISSED):
-                            st.rerun()
+                        try:
+                            dismissed = job_matching.set_status(record, storage.MATCH_STATUS_DISMISSED)
+                        except OSError as exc:
+                            st.error(f"Could not save: {exc}")
                         else:
-                            st.error("Couldn't find this match anymore - it may have been removed.")
+                            if dismissed:
+                                st.rerun()
+                            else:
+                                st.error("Couldn't find this match anymore - it may have been removed.")
 
 
 def _render_header(profile: dict, unscored: list[dict]) -> None:
@@ -462,6 +503,13 @@ def _render_header(profile: dict, unscored: list[dict]) -> None:
 
 def render() -> None:
     with st.container(key="matches_page"):
+        if storage.match_profile_is_corrupted():
+            st.warning(
+                f"Your search settings file (data/match_profile.json) looked corrupted and was reset to "
+                f"defaults below - a backup from before the last write may be at "
+                f"{storage.backup_dir() / 'match_profile.json'}. Check it before saving here, or it'll be "
+                f"overwritten with these defaults."
+            )
         profile = storage.load_match_profile()
         matches = storage.load_matched()
         unscored = [r for r in matches if r.get("match_status", storage.MATCH_STATUS_NEW) == storage.MATCH_STATUS_NEW

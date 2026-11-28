@@ -30,7 +30,11 @@ def main(argv: list[str] | None = None) -> None:
 
     url = args.url.strip()
     urls = {**profile["company_careers_urls"], args.company: url}
-    storage.save_match_profile({**profile, "company_careers_urls": urls})
+    try:
+        storage.save_match_profile({**profile, "company_careers_urls": urls})
+    except OSError as exc:
+        print(f"Could not save: {exc}", file=sys.stderr)
+        sys.exit(1)
     print(f"{args.company}: careers URL set to {url}")
 
 

@@ -90,6 +90,72 @@ def test_load_match_profile_falls_back_to_defaults_when_json_is_not_an_object():
     assert storage.load_match_profile() == storage.DEFAULT_MATCH_PROFILE
 
 
+def test_match_profile_is_corrupted_false_when_file_is_missing():
+    assert storage.match_profile_is_corrupted() is False
+
+
+def test_match_profile_is_corrupted_false_for_a_valid_profile():
+    storage.save_match_profile({"titles": ["Backend Engineer"]})
+    assert storage.match_profile_is_corrupted() is False
+
+
+def test_match_profile_is_corrupted_true_on_invalid_utf8_bytes():
+    storage.data_dir().mkdir(parents=True, exist_ok=True)
+    path = storage.data_dir() / "match_profile.json"
+    path.write_bytes(b"\xff\xfe[")
+
+    assert storage.match_profile_is_corrupted() is True
+
+
+def test_match_profile_is_corrupted_true_when_json_is_not_an_object():
+    storage.data_dir().mkdir(parents=True, exist_ok=True)
+    path = storage.data_dir() / "match_profile.json"
+    path.write_text("[]", encoding="utf-8")
+
+    assert storage.match_profile_is_corrupted() is True
+
+
+def test_save_match_profile_does_not_overwrite_the_backup_with_a_corrupted_live_file():
+    # Regression guard: save_match_profile() used to blindly shutil.copy2
+    # whatever was currently on disk into backup_dir() before overwriting -
+    # on an already-corrupted live file, that destroyed the last
+    # known-good backup (from before whatever corrupted it) with garbage,
+    # in the same call that resets the live file to defaults.
+    storage.save_match_profile({"titles": ["Backend Engineer"]})
+    storage.save_match_profile({"titles": ["Backend Engineer", "SRE"]})
+    good_backup = (storage.backup_dir() / "match_profile.json").read_text(encoding="utf-8")
+
+    storage.data_dir().mkdir(parents=True, exist_ok=True)
+    (storage.data_dir() / "match_profile.json").write_bytes(b"\xff\xfe[")
+
+    storage.save_match_profile({"titles": ["Something else"]})
+
+    assert (storage.backup_dir() / "match_profile.json").read_text(encoding="utf-8") == good_backup
+
+
+def test_save_match_profile_prunes_careers_urls_for_companies_no_longer_tracked():
+    # Regression guard: this invariant used to be enforced only in
+    # matches_view.py's own save handler, so any other writer (a script, a
+    # future caller) could reintroduce an orphaned careers URL.
+    storage.save_match_profile({
+        "companies": ["Acme", "Globex"],
+        "company_careers_urls": {"Acme": "https://acme.example/careers"},
+    })
+    storage.save_match_profile({
+        "companies": ["Globex"],
+        "company_careers_urls": {"Acme": "https://acme.example/careers"},
+    })
+    assert storage.load_match_profile()["company_careers_urls"] == {}
+
+
+def test_save_match_profile_keeps_careers_urls_for_companies_still_tracked():
+    storage.save_match_profile({
+        "companies": ["Acme", "Globex"],
+        "company_careers_urls": {"Acme": "https://acme.example/careers"},
+    })
+    assert storage.load_match_profile()["company_careers_urls"] == {"Acme": "https://acme.example/careers"}
+
+
 def test_resume_save_and_load_roundtrip():
     storage.save_resume("My resume text")
     assert storage.load_resume() == "My resume text"

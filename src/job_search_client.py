@@ -1,9 +1,8 @@
 """Google Jobs search through SerpAPI's `google_jobs` engine.
 
-Why SerpAPI and not Google's own API: Google's Custom Search JSON API has
-been closed to new customers since January 2026 and is discontinued on
-January 1, 2027, and it never returned Google's structured job listings
-anyway. SerpAPI's google_jobs engine returns the same job cards you see
+Why SerpAPI and not Google's own API: Google's Custom Search JSON API is
+closed to new customers and never returned Google's structured job
+listings anyway. SerpAPI's google_jobs engine returns the same job cards you see
 when you search Google for "<title> jobs" (title, company, location, the
 boards it's posted on, the full description), which is exactly the shape
 a Matching Jobs candidate needs.
@@ -28,12 +27,20 @@ class JobSearchError(Exception):
 def api_key() -> str | None:
     try:
         import streamlit as st
-
+        from streamlit.runtime.secrets import StreamlitSecretNotFoundError
+    except ImportError:
+        return os.environ.get(API_KEY_ENV_VAR) or None
+    try:
         value = st.secrets.get(API_KEY_ENV_VAR)  # type: ignore[union-attr]
-        if value:
-            return str(value)
-    except Exception:
-        pass
+    except StreamlitSecretNotFoundError:
+        # Raised both when no secrets.toml exists at all (the common case)
+        # and when one exists but fails to parse - Streamlit itself doesn't
+        # distinguish those two. Caught by name rather than a bare `except
+        # Exception` so an unrelated bug here isn't silently read as "key
+        # not configured" too.
+        value = None
+    if value:
+        return str(value)
     return os.environ.get(API_KEY_ENV_VAR) or None
 
 
