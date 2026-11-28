@@ -255,14 +255,22 @@ def test_google_button_disabled_without_key(monkeypatch):
 def test_saving_profile_persists_lists():
     at = AppTest.from_function(_render).run()
     at.text_input(key="match_titles").set_value("Backend Engineer, AI Infrastructure Engineer")
+    at.multiselect(key="match_companies").set_value(["Acme", "Globex"])
     at.text_input(key="match_location").set_value("Tel Aviv, Israel")
     at.text_input(key="match_excludes").set_value("frontend")
     at.button[[b.label for b in at.button].index("Save search settings")].click().run()
     assert not at.exception
     profile = storage.load_match_profile()
     assert profile["titles"] == ["Backend Engineer", "AI Infrastructure Engineer"]
+    assert profile["companies"] == ["Acme", "Globex"]
     assert profile["location"] == "Tel Aviv, Israel"
     assert profile["exclude_keywords"] == ["frontend"]
+
+
+def test_companies_persist_after_reload():
+    storage.save_match_profile({**storage.DEFAULT_MATCH_PROFILE, "companies": ["Acme", "Globex"]})
+    at = AppTest.from_function(_render).run()
+    assert at.multiselect(key="match_companies").value == ["Acme", "Globex"]
 
 
 def test_saving_profile_persists_experience_bounds():

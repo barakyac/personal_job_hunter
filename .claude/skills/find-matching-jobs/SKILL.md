@@ -14,15 +14,17 @@ filters and fit scoring.
 ## Steps
 
 1. **Know the profile.** Read `data/match_profile.json` (target titles,
-   location, keywords, exclude keywords, and optionally
-   `min_experience_years`/`max_experience_years`) and `data/resume.md`. If
+   location, keywords, exclude keywords, target companies with any
+   already-recorded careers-page URL in `company_careers_urls`, and
+   optionally `min_experience_years`/`max_experience_years`) and
+   `data/resume.md`. If
    both are empty, read the user's LinkedIn profile at
    `https://www.linkedin.com/in/me/` (headline, location, About, top skills)
    and propose titles and a location. Save them on the Matching Jobs page,
    or write `data/match_profile.json` once the user agrees.
    The experience bounds describe which *postings* to collect - never the
    user's own experience, and never a reason to change how honestly fit
-   scoring (step 9's auto-score pass) reports a real gap between the
+   scoring (step 10's auto-score pass) reports a real gap between the
    resume and a posting.
 2. **Know what's already tracked.** Run `python scripts/list_tracked.py`
    once and keep the list in mind while browsing. A listing's visible link
@@ -31,7 +33,7 @@ filters and fit scoring.
    different link, is only a *possible* duplicate (the same company can
    have more than one open role with the same title) - still worth opening
    to check, not worth skipping outright. Either way, `add_match.py` runs
-   the real, final dedup check when you write the file in step 9 - this is
+   the real, final dedup check when you write the file in step 10 - this is
    just to avoid spending a browsing turn opening postings you already have.
 3. **LinkedIn notifications.** Open `https://www.linkedin.com/notifications/` and
    read it with `get_page_text`. LinkedIn drops job-recommendation
@@ -53,7 +55,28 @@ filters and fit scoring.
    `<title> jobs <location>` and read the Google Jobs panel and the top
    careers-page or ATS results (greenhouse.io, lever.co, comeet,
    ashbyhq, workday). Skip aggregator spam.
-7. **Open each promising posting** (click the card, or open its
+7. **Target companies.** For each company in the profile's `companies`
+   list:
+   - If `company_careers_urls` already has a URL for it, open that URL
+     directly and read whatever openings it lists - that's the whole
+     point of recording it, so don't also run the generic search below
+     for this company. If the page turns out stale (404, redirected to a
+     generic homepage, or the board no longer lists this company's jobs),
+     treat it as not recorded and fall through to the search below.
+   - Otherwise, search Google for `<company> careers jobs <location>` (or
+     `<company> <target title>` per target title, when titles are set)
+     and look for a direct link to the company's own careers page or ATS
+     board (greenhouse.io, lever.co, comeet, ashbyhq, workday, or a
+     `/careers` page on the company's own domain) - not a job aggregator
+     or LinkedIn. The first time you find one, record it so the next run
+     can open it directly instead of searching again:
+     ```bash
+     python scripts/set_company_careers_url.py --company "Acme Corp" \
+         --url https://boards.greenhouse.io/acme
+     ```
+     If a previously-recorded URL turned out stale (see above), overwrite
+     it the same way with whatever you find instead.
+8. **Open each promising posting** (click the card, or open its
    `/jobs/view/<id>/` link) - unless step 2 already told you its link is an
    exact match for something tracked, in which case skip it without
    opening. Copy its full "About the job" text verbatim - every match you
@@ -79,25 +102,25 @@ filters and fit scoring.
    `scripts/add_match.py` extracts this itself from the description you
    collect and applies the configured bounds inclusively (Min=3, Max=6
    keeps "3+", "3-5", "4-6" and "6+" years; drops "2+" and "7+") when it
-   writes the file in step 9 - the same "code is the final authority"
+   writes the file in step 10 - the same "code is the final authority"
    pattern as step 2's dedup. Still worth paying attention to it here so
    you're not surprised by what gets skipped, and so you can tell the user
    why if they ask.
-8. **Write them to a file** at `data/agent/matches_<source>.json`. It holds a
+9. **Write them to a file** at `data/agent/matches_<source>.json`. It holds a
    list of `{company, title, link, location, salary, description,
    source_detail}`. `source_detail` says where you found it, for example
    `LinkedIn: Notification - Senior Backend Engineer at Volumez and 5 other
    recommendations`, `LinkedIn: Top job picks for you`, or
    `Google: "backend engineer jobs tel aviv"`.
    Use canonical links like `https://www.linkedin.com/jobs/view/<id>/`.
-9. **Add them:**
+10. **Add them:**
    ```bash
    python scripts/add_match.py --source linkedin --json data/agent/matches_linkedin.json
    python scripts/add_match.py --source google   --json data/agent/matches_google.json
    ```
    This stamps each new match `posting_status: "Open for applications"`
    with today as `posting_checked_at` - you only ever reach here having just
-   confirmed it was open in step 7. If an experience filter is configured,
+   confirmed it was open in step 8. If an experience filter is configured,
    it also applies it here: a posting whose required years falls outside
    the configured bounds is skipped (reported as `experience_filtered`),
    and one whose required years couldn't be determined at all is *also*
@@ -106,10 +129,10 @@ filters and fit scoring.
    match as `required_years_min`, which the resume/posting fit score (step
    9's auto-score pass) then weighs explicitly and names in its evaluation notes - this
    changes nothing about how that score judges the resume itself.
-10. **Report** how many were added or skipped - already-tracked, excluded
+11. **Report** how many were added or skipped - already-tracked, excluded
     by keywords, outside the experience range, and experience-unclear are
     four different reasons, not one - and how many postings you skipped
-    opening outright in step 7 because step 2 showed they were exact-link
+    opening outright in step 8 because step 2 showed they were exact-link
     duplicates. `add_match.py` fit-scores each new match against the resume
     automatically (local Ollama) before it returns, so there's no separate
     "Score fit" step needed - tell the user they can open the Matching Jobs
@@ -123,12 +146,12 @@ When the user asks to check whether jobs already in the app are still open
 1. Read `data/matched_jobs.json` and `data/saved_positions.json`.
 2. For every Matching Jobs record, and every Saved Jobs record whose
    `posting_status` isn't `"Closed for applications"`, open its `link` in
-   Chrome and look for the same closed signals as in step 7 above.
+   Chrome and look for the same closed signals as in step 8 above.
 3. Work out what the check actually established, as one of three outcomes -
    never collapse this to a plain yes/no:
    - **Confirmed open** - the page loads fully and shows an active
      Apply/Easy Apply button, no closed signal.
-   - **Confirmed closed** - a closed signal (see step 7) or 404/redirect to
+   - **Confirmed closed** - a closed signal (see step 8) or 404/redirect to
      a generic listing.
    - **Couldn't tell** - a sign-in wall, a CAPTCHA, a timeout, or anything
      else that stopped you from actually reading the page. This is not the

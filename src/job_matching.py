@@ -43,7 +43,7 @@ _EXPERIENCE_PREFERENCE_MARKERS_RE = re.compile(
     r"\b(preferred|nice[\s-]to[\s-]have|a\s+plus|is\s+a\s+plus|bonus|desirable|ideally|advantage)\b",
     re.IGNORECASE,
 )
-_CLAUSE_SPLIT_RE = re.compile(r",\s*")
+_CLAUSE_SPLIT_RE = re.compile(r"[,\n]\s*")
 # A years-of-experience mention near any of these is scoped to one named
 # technology, not the posting's overall requirement - "5+ years focused on
 # .NET Core/C#" is about .NET, not the role as a whole. Deliberately just
@@ -183,8 +183,12 @@ def _clean_candidate(candidate: dict, source: str) -> dict:
 
 
 def _clause_spans(sentence: str) -> list[tuple[int, int]]:
-    """The comma-separated clauses of one sentence, as (start, end) offsets
-    into it."""
+    """The comma- or newline-separated clauses of one sentence, as (start,
+    end) offsets into it. Newlines count as clause breaks too, not just
+    commas - a bulleted requirements list ("4+ years of X\nY - Advantage")
+    has no commas at all, so without this an unrelated "Advantage" bullet
+    further down would poison every other bullet in the same block into
+    looking preference-scoped."""
     spans, pos = [], 0
     for m in _CLAUSE_SPLIT_RE.finditer(sentence):
         spans.append((pos, m.start()))
@@ -657,7 +661,19 @@ def gmail_alert_candidates(
 
 def search_queries(profile: dict) -> list[str]:
     """One Google Jobs query per target title, with the profile's keywords
-    appended - e.g. "Backend Engineer Python AI agents"."""
+    appended - e.g. "Backend Engineer Python AI agents" - plus, for each
+    configured target company, one query per title scoped to that company
+    (or just the company name when no titles are set) - e.g. "Acme Corp
+    Backend Engineer Python AI agents". The company queries are additional
+    to, not a replacement for, the title-only ones: they narrow the search
+    to specific companies the user wants to track, not just broaden it."""
     keywords = " ".join(k.strip() for k in profile.get("keywords", []) if k.strip())
     titles = [t.strip() for t in profile.get("titles", []) if t.strip()]
-    return [f"{t} {keywords}".strip() for t in titles]
+    companies = [c.strip() for c in profile.get("companies", []) if c.strip()]
+    queries = [f"{t} {keywords}".strip() for t in titles]
+    for company in companies:
+        if titles:
+            queries.extend(f"{company} {t} {keywords}".strip() for t in titles)
+        else:
+            queries.append(f"{company} {keywords}".strip())
+    return queries

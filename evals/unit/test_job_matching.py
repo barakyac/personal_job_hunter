@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from scripts import add_match, list_tracked, update_posting_status
+from scripts import add_match, list_tracked, set_company_careers_url, update_posting_status
 from src import fit_analysis, gmail_client, job_extract, job_matching, job_search_client, ollama_client, storage
 
 
@@ -80,6 +80,21 @@ def test_extract_required_years_prefers_overall_over_tech_specific_in_same_sente
 def test_extract_required_years_skips_a_lone_tech_specific_mention():
     text = "5+ years focused on Kubernetes administration."
     assert job_matching.extract_required_years(text) is None
+
+
+def test_extract_required_years_reads_a_bulleted_requirement_despite_a_later_advantage_bullet():
+    # Regression test (Varonis posting): a newline-separated bullet list has
+    # no commas at all, so without treating a newline as a clause break too,
+    # the whole block is one giant "clause" - an unrelated "- Advantage"
+    # bullet further down then wrongly scopes the clearly-required figure
+    # at the top as preference-only.
+    text = (
+        "4+ years of hands-on development experience\n"
+        "Strong knowledge of object-oriented programming (C# / JAVA / PYTHON)\n"
+        "Performance analysis and optimization - Advantage\n"
+        "Database development experience - Advantage"
+    )
+    assert job_matching.extract_required_years(text) == 4
 
 
 @pytest.mark.parametrize("description,expected", [
@@ -577,6 +592,46 @@ def test_update_posting_status_script_updates_saved():
     assert record["posting_checked_at"]
 
 
+# --- scripts/set_company_careers_url.py -------------------------------------
+
+def test_set_company_careers_url_script_records_url(capsys):
+    storage.save_match_profile({"companies": ["Acme"]})
+    set_company_careers_url.main(["--company", "Acme", "--url", "https://boards.greenhouse.io/acme"])
+    assert storage.load_match_profile()["company_careers_urls"] == {"Acme": "https://boards.greenhouse.io/acme"}
+    assert "Acme: careers URL set to https://boards.greenhouse.io/acme" in capsys.readouterr().out
+
+
+def test_set_company_careers_url_script_overwrites_an_earlier_url():
+    storage.save_match_profile({
+        "companies": ["Acme"], "company_careers_urls": {"Acme": "https://acme.example/careers"},
+    })
+    set_company_careers_url.main(["--company", "Acme", "--url", "https://boards.greenhouse.io/acme"])
+    assert storage.load_match_profile()["company_careers_urls"] == {"Acme": "https://boards.greenhouse.io/acme"}
+
+
+def test_set_company_careers_url_script_leaves_other_companies_untouched():
+    storage.save_match_profile({
+        "companies": ["Acme", "Globex"], "company_careers_urls": {"Globex": "https://globex.example/careers"},
+    })
+    set_company_careers_url.main(["--company", "Acme", "--url", "https://boards.greenhouse.io/acme"])
+    assert storage.load_match_profile()["company_careers_urls"] == {
+        "Globex": "https://globex.example/careers", "Acme": "https://boards.greenhouse.io/acme",
+    }
+
+
+def test_set_company_careers_url_script_rejects_an_untracked_company(capsys):
+    storage.save_match_profile({"companies": ["Acme"]})
+    set_company_careers_url.main(["--company", "Nobody", "--url", "https://nobody.example/careers"])
+    assert "isn't in your target companies" in capsys.readouterr().out
+    assert storage.load_match_profile()["company_careers_urls"] == {}
+
+
+def test_set_company_careers_url_script_strips_whitespace_from_the_url():
+    storage.save_match_profile({"companies": ["Acme"]})
+    set_company_careers_url.main(["--company", "Acme", "--url", "  https://boards.greenhouse.io/acme  "])
+    assert storage.load_match_profile()["company_careers_urls"] == {"Acme": "https://boards.greenhouse.io/acme"}
+
+
 def test_update_posting_status_script_unknown_never_overwrites_a_confirmed_status_for_saved(capsys):
     storage.save_saved([{
         "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1",
@@ -817,6 +872,26 @@ def test_gmail_alert_candidates_keeps_going_without_a_link(monkeypatch):
 def test_search_queries_combine_titles_and_keywords():
     profile = {**storage.DEFAULT_MATCH_PROFILE, "titles": ["Backend Engineer", " "], "keywords": ["Python", "AI"]}
     assert job_matching.search_queries(profile) == ["Backend Engineer Python AI"]
+
+
+def test_search_queries_adds_a_query_per_company_combined_with_each_title():
+    profile = {
+        **storage.DEFAULT_MATCH_PROFILE,
+        "titles": ["Backend Engineer", "SRE"], "keywords": ["Python"], "companies": ["Acme", " "],
+    }
+    assert job_matching.search_queries(profile) == [
+        "Backend Engineer Python", "SRE Python",
+        "Acme Backend Engineer Python", "Acme SRE Python",
+    ]
+
+
+def test_search_queries_company_only_query_when_no_titles_are_set():
+    profile = {**storage.DEFAULT_MATCH_PROFILE, "keywords": ["Python"], "companies": ["Acme", "Globex"]}
+    assert job_matching.search_queries(profile) == ["Acme Python", "Globex Python"]
+
+
+def test_search_queries_empty_when_no_titles_or_companies():
+    assert job_matching.search_queries(storage.DEFAULT_MATCH_PROFILE) == []
 
 
 # --- profile storage -------------------------------------------------------

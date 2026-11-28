@@ -174,6 +174,14 @@ def _render_profile_editor(profile: dict) -> None:
                 "Target titles (comma-separated)", value=", ".join(profile["titles"]),
                 placeholder="Backend Engineer, AI Infrastructure Engineer", key="match_titles",
             )
+            companies = st.multiselect(
+                "Target companies", options=profile["companies"], default=profile["companies"],
+                placeholder="Acme Corp, Globex", key="match_companies",
+                help="Searched for specifically, in addition to the title/keyword search above - "
+                     "combined with your target titles when both are set. Type a name and press "
+                     "Enter to add it; click the x on a chip to remove it.",
+                accept_new_options=True,
+            )
             location = st.text_input(
                 "Location", value=profile["location"], placeholder="Tel Aviv, Israel", key="match_location"
             )
@@ -204,9 +212,18 @@ def _render_profile_editor(profile: dict) -> None:
                 if min_years is not None and max_years is not None and min_years > max_years:
                     st.error("Min years must be less than or equal to Max years.")
                 else:
+                    new_companies = [c.strip() for c in companies if c.strip()]
                     _save_profile_safely({
                         **profile,
                         "titles": _split_list(titles),
+                        "companies": new_companies,
+                        # Drop any careers URL recorded for a company that's
+                        # no longer tracked, so removing a chip doesn't leave
+                        # an orphaned entry behind - see
+                        # scripts/set_company_careers_url.py.
+                        "company_careers_urls": {
+                            k: v for k, v in profile["company_careers_urls"].items() if k in new_companies
+                        },
                         "location": location.strip(),
                         "keywords": _split_list(keywords),
                         "exclude_keywords": _split_list(excludes),
@@ -258,7 +275,7 @@ def _scan_gmail(profile: dict) -> None:
 def _search_google(profile: dict) -> None:
     queries = job_matching.search_queries(profile)
     if not queries:
-        st.error("Add at least one target title under \"Search Settings\" first.")
+        st.error("Add at least one target title or target company under \"Search Settings\" first.")
         return
     candidates = []
     with st.spinner(f"Searching Google Jobs ({len(queries)} search(es))..."):

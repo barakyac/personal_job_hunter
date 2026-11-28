@@ -182,6 +182,15 @@ DEFAULT_MATCH_PROFILE = {
     "location": "",
     "keywords": [],
     "exclude_keywords": [],
+    # Specific companies to search for openings at, alongside the broader
+    # title+keyword search - see job_matching.search_queries().
+    "companies": [],
+    # Careers-page URL the find-matching-jobs skill discovered for a target
+    # company on an earlier run, keyed by the exact company string as it
+    # appears in "companies" above. Lets a repeat company search open that
+    # company's own job board directly instead of running a generic
+    # "<company> jobs" search again - see scripts/set_company_careers_url.py.
+    "company_careers_urls": {},
     # None means "no limit" for that bound - an existing profile saved
     # before these fields existed loads as None/None here, i.e. no
     # experience filter at all. These describe which postings to collect,
