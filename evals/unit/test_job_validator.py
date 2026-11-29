@@ -153,9 +153,35 @@ def test_build_saved_record_does_not_crash_on_a_malformed_title():
     assert record["title"] == ""
 
 
+def test_build_saved_record_falls_back_to_unknown_on_a_non_string_posting_status():
+    # Regression guard: "candidate.get('posting_status') or UNKNOWN" let a
+    # truthy non-string value (e.g. a stray object from an upstream bug)
+    # through verbatim instead of falling back to Unknown, since a
+    # non-string is still truthy for `or`. Every other field here already
+    # went through to_text() - posting_status now does too.
+    record = validator.build_saved_record({"company": "Acme", "posting_status": {"not": "a string"}})
+    assert record["posting_status"] == storage.POSTING_STATUS_UNKNOWN
+
+
+def test_build_saved_record_does_not_crash_on_malformed_notes_or_description():
+    record = validator.build_saved_record({"company": "Acme", "notes": ["x"], "description": 123})
+    assert record["notes"] == ""
+    assert record["description"] == ""
+
+
 def test_build_applied_record_does_not_crash_on_a_malformed_title():
     record = validator.build_applied_record({"company": "Acme", "title": ["Engineer"]})
     assert record["title"] == ""
+
+
+def test_build_applied_record_does_not_crash_on_malformed_status_or_notes():
+    record = validator.build_applied_record(
+        {"company": "Acme", "status": ["First Call"], "notes": 123, "call_notes": [], "rejected_from_stage": {}}
+    )
+    assert record["status"] == "Applied"
+    assert record["notes"] == ""
+    assert record["call_notes"] == ""
+    assert record["rejected_from_stage"] == ""
 
 
 def test_passes_profile_filters_does_not_crash_on_a_malformed_title():

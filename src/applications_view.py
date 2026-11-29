@@ -33,6 +33,16 @@ def _create_application(company: str, title: str, link: str, location: str, date
     )
 
 
+def _already_tracked_warning(company: str, result: dict) -> str:
+    if result["already_tracked_in"] == "saved":
+        return (
+            f"{company} is already tracked in Saved Jobs - not added again. "
+            "Use \"Mark applied\" on its Saved Jobs row instead of adding a new entry here."
+        )
+    bucket = _ALREADY_TRACKED_BUCKETS.get(result["already_tracked_in"], "already tracked")
+    return f"{company} is already tracked in {bucket} - not added again."
+
+
 @st.dialog("Add application")
 def _add_application_dialog() -> None:
     company = st.text_input("Company :red[*]", key="add_app_company")
@@ -53,8 +63,7 @@ def _add_application_dialog() -> None:
         elif result["reason"] == "invalid":
             st.error("Company is required.")
         else:
-            bucket = _ALREADY_TRACKED_BUCKETS.get(result["already_tracked_in"], "already tracked")
-            st.warning(f"{company.strip()} is already tracked in {bucket} - not added again.")
+            st.warning(_already_tracked_warning(company.strip(), result))
 
 
 _OUTCOME_FILTERS = {

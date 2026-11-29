@@ -1789,6 +1789,92 @@ def test_unlisted_scan_errors_are_cleared_by_a_later_failed_rescan(monkeypatch):
     assert not any("Could not reach Ollama" in w.value for w in at.warning)
 
 
+def test_unlisted_scan_errors_are_cleared_by_a_later_gmail_error_on_get_service(monkeypatch):
+    # Same regression as test_unlisted_scan_errors_are_cleared_by_a_later_
+    # failed_rescan, but for the plain GmailError branch of get_service()
+    # (as opposed to GmailAuthError) - a distinct early return in
+    # _scan_unlisted_applications that must also clear UNLISTED_ERRORS_KEY.
+    _connect_for_unlisted_scan(monkeypatch)
+
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "id": "app-1", "thread_id": "t1", "subject": "Thank you for applying to Acme",
+                    "sender": "careers@acme.example", "date": "Mon, 1 Jan 2026",
+                    "snippet": "We received your application.", "looks_like_rejection": False,
+                }
+            ]
+            if "thank you for applying" in query
+            else []
+        ),
+    )
+
+    def flaky_extract(description, model=job_extract.DEFAULT_MODEL):
+        raise ollama_client.OllamaError("Could not reach Ollama")
+
+    monkeypatch.setattr(job_extract, "extract_fields", flaky_extract)
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="scan_unlisted_btn").click().run()
+    assert any("Could not reach Ollama" in w.value for w in at.warning)
+
+    def failing_get_service():
+        raise gmail_client.GmailError("Gmail is unavailable")
+
+    monkeypatch.setattr(gmail_client, "get_service", failing_get_service)
+    at = at.button(key="scan_unlisted_btn").click().run()
+
+    assert not at.exception
+    assert not any("Could not reach Ollama" in w.value for w in at.warning)
+
+
+def test_unlisted_scan_errors_are_cleared_by_a_later_gmail_error_on_search(monkeypatch):
+    # Same regression again, for the GmailError branch raised by
+    # search_messages() rather than get_service().
+    _connect_for_unlisted_scan(monkeypatch)
+
+    # Keyed on the unlisted-applications query specifically, not a raw call
+    # count - the page also calls search_messages() for other scans with a
+    # different query, and those must not affect which branch this takes.
+    calls = {"unlisted": 0}
+
+    def flaky_search(query, service=None, max_results=5):
+        if "thank you for applying" not in query:
+            return []
+        calls["unlisted"] += 1
+        if calls["unlisted"] == 1:
+            return [
+                {
+                    "id": "app-1", "thread_id": "t1", "subject": "Thank you for applying to Acme",
+                    "sender": "careers@acme.example", "date": "Mon, 1 Jan 2026",
+                    "snippet": "We received your application.", "looks_like_rejection": False,
+                }
+            ]
+        raise gmail_client.GmailError("Gmail search failed")
+
+    monkeypatch.setattr(gmail_client, "search_messages", flaky_search)
+
+    def flaky_extract(description, model=job_extract.DEFAULT_MODEL):
+        raise ollama_client.OllamaError("Could not reach Ollama")
+
+    monkeypatch.setattr(job_extract, "extract_fields", flaky_extract)
+
+    # The first unlisted scan runs automatically on initial render (see
+    # render()'s "UNLISTED_KEY not in st.session_state" auto-scan), so this
+    # first .run() is already the successful scan; the button click below
+    # is the second call, which raises GmailError.
+    at = AppTest.from_function(_render_mail).run()
+    assert any("Could not reach Ollama" in w.value for w in at.warning)
+
+    at = at.button(key="scan_unlisted_btn").click().run()
+
+    assert not at.exception
+    assert not any("Could not reach Ollama" in w.value for w in at.warning)
+
+
 def test_adding_untracked_application_creates_applied_record(monkeypatch):
     _connect_for_unlisted_scan(monkeypatch)
 
@@ -2344,6 +2430,31 @@ def test_opportunity_with_no_extractable_company_is_reported_distinctly_from_alr
     assert storage.load_saved() == []
     assert any("Couldn't identify a company" in c.value for c in at.caption)
     assert not any("already tracked" in c.value.lower() for c in at.caption)
+
+
+def test_invalid_opportunity_no_longer_counts_as_pending_for_save_all(monkeypatch):
+    # Regression guard: the "Save all as Saved Positions" button's pending
+    # list excluded "added"/"dismissed"/"skipped" but not "invalid" - the
+    # same bug already fixed for "Untracked applications" (see
+    # test_skipped_unlisted_application_no_longer_counts_as_pending), left
+    # unfixed one section over for job-alert opportunities.
+    _connect_with_one_opportunity(monkeypatch)
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+            "company": "", "title": "Backend Engineer", "location": "", "salary": ""
+        },
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+    assert any(b.key == "add_all_opportunities_btn" for b in at.button)
+
+    at = at.button(key="add_opportunity_opp-1").click().run()
+
+    assert not at.exception
+    assert storage.load_saved() == []
+    assert not any(b.key == "add_all_opportunities_btn" for b in at.button)
 
 
 def test_save_all_skips_true_duplicates_but_adds_a_distinct_role_at_the_same_company(monkeypatch):

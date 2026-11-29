@@ -645,11 +645,14 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     do that.
 
     Returns (company, was_added) - was_added is False, and nothing is
-    written, when this exact posting is already tracked (by link, or by
-    company+title when neither side has a link) - never merely because
-    the *company* is already tracked elsewhere: see JobIdentityMatcher,
-    the sole authority on that now - a distinct second role at an
-    already-tracked company must still be added."""
+    written, in two distinct cases: this exact posting is already tracked
+    (by link, or by company+title when neither side has a link - never
+    merely because the *company* is already tracked elsewhere: see
+    JobIdentityMatcher, the sole authority on that now - a distinct second
+    role at an already-tracked company must still be added), or extraction
+    found no usable company at all. Callers tell the two apart via the
+    session-state action this method records ("skipped" vs "invalid"), not
+    via `company`, which is returned either way."""
     fields = job_extract.extract_opportunity_fields(msg["subject"], msg["snippet"])
     company = fields["company"]
 
@@ -1025,7 +1028,7 @@ def render() -> None:
             pending_opportunities = [
                 msg for msg in opportunities
                 if st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"])
-                not in ("added", "dismissed", "skipped")
+                not in ("added", "dismissed", "skipped", "invalid")
             ]
             if pending_opportunities and st.button(
                 f"Save all as Saved Positions (Ollama {job_extract.DEFAULT_MODEL})", key="add_all_opportunities_btn"

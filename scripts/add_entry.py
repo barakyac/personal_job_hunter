@@ -37,7 +37,10 @@ def main() -> None:
     parser.add_argument("--date-saved", default=None, help="YYYY-MM-DD, defaults to today")
     parser.add_argument("--date-applied", default=None, help="YYYY-MM-DD, applied only, defaults to today")
     parser.add_argument("--status", default="Applied", choices=storage.STATUS_OPTIONS)
-    parser.add_argument("--force", action="store_true", help="add even if already tracked")
+    parser.add_argument(
+        "--force", action="store_true",
+        help="add even if already tracked (matched by link, or by company+title when either side has no link)",
+    )
     args = parser.parse_args()
 
     candidate = {
@@ -63,7 +66,10 @@ def main() -> None:
             print("Skipped: --company must not be blank.")
         else:
             bucket = _BUCKET_LABELS.get(result["already_tracked_in"], "tracked positions")
-            print(f"Skipped: this posting is already in {bucket}. Use --force to add anyway.")
+            print(
+                f"Skipped: a posting matching this one (by link, or by company+title) is already "
+                f"in {bucket}. Use --force to add anyway."
+            )
         return
 
     print(f"Added to {args.kind}: {args.company} - {args.title or '(no title)'}")

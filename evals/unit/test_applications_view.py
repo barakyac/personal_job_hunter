@@ -59,6 +59,27 @@ def test_create_application_skips_a_duplicate_already_saved_without_duplicating(
     assert storage.load_applied() == []
 
 
+def test_already_tracked_warning_points_to_mark_applied_for_a_saved_duplicate():
+    # Regression guard: logging an application for a job already in Saved
+    # Jobs used to just say "already tracked" with no way forward - this
+    # case now points at the actual next step instead of a dead end.
+    from src import applications_view
+
+    message = applications_view._already_tracked_warning("Acme", {"already_tracked_in": "saved"})
+
+    assert "Saved Jobs" in message
+    assert "Mark applied" in message
+
+
+def test_already_tracked_warning_names_the_bucket_for_an_applied_duplicate():
+    from src import applications_view
+
+    message = applications_view._already_tracked_warning("Acme", {"already_tracked_in": "applied"})
+
+    assert "Applied Positions" in message
+    assert "Mark applied" not in message
+
+
 def test_table_view_shows_the_bulk_editor():
     storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
 

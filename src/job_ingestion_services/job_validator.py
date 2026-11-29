@@ -338,9 +338,11 @@ class JobValidator:
         build_matched_record's generic MATCHED_COLUMNS copy-through.
 
         Only ever called after validate_destination_candidate has passed,
-        but title/link/location/salary aren't covered by that check - read
-        through to_text() here too, so a malformed one of those (a list, a
-        number, ...) becomes "" rather than an AttributeError."""
+        which only covers company - every field here, not just company, is
+        read through to_text(), so a malformed one (a list, a number, ...)
+        becomes "" rather than an AttributeError, or - for posting_status -
+        rather than silently bypassing the Unknown default a non-string
+        truthy value would otherwise slip past."""
         today = dt.date.today().isoformat()
         return {
             "company": to_text(candidate.get("company")).strip(),
@@ -348,20 +350,19 @@ class JobValidator:
             "link": to_text(candidate.get("link")).strip(),
             "location": to_text(candidate.get("location")).strip(),
             "salary": to_text(candidate.get("salary")).strip(),
-            "posting_status": candidate.get("posting_status") or storage.POSTING_STATUS_UNKNOWN,
-            "posting_checked_at": candidate.get("posting_checked_at") or "",
-            "date_saved": candidate.get("date_saved") or today,
-            "notes": candidate.get("notes") or "",
-            "description": candidate.get("description") or "",
+            "posting_status": to_text(candidate.get("posting_status")) or storage.POSTING_STATUS_UNKNOWN,
+            "posting_checked_at": to_text(candidate.get("posting_checked_at")),
+            "date_saved": to_text(candidate.get("date_saved")) or today,
+            "notes": to_text(candidate.get("notes")),
+            "description": to_text(candidate.get("description")),
         }
 
     def build_applied_record(self, candidate: dict) -> dict:
         """Applied Positions' own field defaults for a brand-new record -
-        see build_saved_record (including the same to_text() guard on
-        company/title/link/location/salary). Defaults to today's date and
-        the pipeline's baseline "Applied" stage, both overridable by the
-        candidate (e.g. a user-chosen initial stage, or an email's own
-        received date)."""
+        see build_saved_record: every field here is read through to_text()
+        the same way. Defaults to today's date and the pipeline's baseline
+        "Applied" stage, both overridable by the candidate (e.g. a user-
+        chosen initial stage, or an email's own received date)."""
         today = dt.date.today().isoformat()
         return {
             "company": to_text(candidate.get("company")).strip(),
@@ -369,11 +370,11 @@ class JobValidator:
             "link": to_text(candidate.get("link")).strip(),
             "location": to_text(candidate.get("location")).strip(),
             "salary": to_text(candidate.get("salary")).strip(),
-            "date_saved": candidate.get("date_saved") or "",
-            "date_applied": candidate.get("date_applied") or today,
-            "status": candidate.get("status") or "Applied",
-            "rejected_from_stage": candidate.get("rejected_from_stage", ""),
-            "notes": candidate.get("notes") or "",
-            "call_notes": candidate.get("call_notes", ""),
-            "description": candidate.get("description") or "",
+            "date_saved": to_text(candidate.get("date_saved")),
+            "date_applied": to_text(candidate.get("date_applied")) or today,
+            "status": to_text(candidate.get("status")) or "Applied",
+            "rejected_from_stage": to_text(candidate.get("rejected_from_stage")),
+            "notes": to_text(candidate.get("notes")),
+            "call_notes": to_text(candidate.get("call_notes")),
+            "description": to_text(candidate.get("description")),
         }
