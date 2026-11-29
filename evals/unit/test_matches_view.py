@@ -45,6 +45,26 @@ def test_scanning_gmail_shows_the_new_match_in_the_same_run(monkeypatch):
     assert any("Fresh" in md.value for md in at.markdown)
 
 
+def test_scanning_gmail_reports_candidates_dropped_for_missing_fields(monkeypatch):
+    # Regression guard: add_candidates() counts malformed candidates
+    # (missing company/title or link) as "invalid", but _report() used to
+    # never read that count - a parsing bug upstream would silently drop
+    # results with no sign anything went wrong.
+    from src import gmail_client, job_matching
+
+    monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
+    monkeypatch.setattr(
+        job_matching, "gmail_alert_candidates",
+        lambda on_progress=None: ([{"company": "", "title": "", "link": ""}], []),
+    )
+
+    at = AppTest.from_function(_render).run()
+    at = at.button(key="match_scan_gmail_btn").click().run()
+
+    assert not at.exception
+    assert any("1 missing company/title or link" in i.value for i in at.info)
+
+
 def test_empty_state_renders():
     at = AppTest.from_function(_render).run()
     assert not at.exception
@@ -299,6 +319,31 @@ def test_conflict_dialog_force_button_shows_an_error_when_saving_fails(monkeypat
     assert storage.load_saved() == [{"company": "High", "title": "Backend", "link": "https://high.example"}]
 
 
+def test_conflict_dialog_saved_to_applied_force_button_is_labeled_as_a_move():
+    # Regression guard: this button used to read "Also add it to Applied
+    # Positions", which promised a copy while apply_to_applied_jobs(force=
+    # True) actually removes the Saved record - misleading the user about
+    # data loss. The label and caption must now say "move".
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "match_status": storage.MATCH_STATUS_NEW,
+    }])
+    storage.save_saved([{"company": "High", "title": "Backend", "link": "https://high.example"}])
+
+    at = AppTest.from_function(_render_force_conflict_dialog).run()
+
+    assert not at.exception
+    assert any("moves the existing Saved Jobs record" in c.value for c in at.caption)
+    force_btn = next(b for b in at.button if b.key and b.key.startswith("conflict_force_"))
+    assert force_btn.label == "Move it to Applied Positions"
+
+    at = force_btn.click().run()
+
+    assert not at.exception
+    assert storage.load_saved() == []
+    assert [r["company"] for r in storage.load_applied()] == ["High"]
+
+
 def test_same_bucket_conflict_dialog_does_not_offer_to_create_a_duplicate():
     # Regression test: "High" is tagged New in Matching Jobs but a separate
     # Applied record for the same company+title already exists (added some
@@ -380,6 +425,37 @@ def test_score_button_shows_an_error_when_saving_fails_instead_of_crashing(monke
 
     assert not at.exception
     assert any("disk full" in e.value for e in at.error)
+
+
+def test_score_button_keeps_the_failure_warning_visible_when_another_match_succeeds(monkeypatch):
+    # Regression guard: _score() used to call st.rerun() right after
+    # drawing its warnings/success message whenever at least one match
+    # scored successfully - wiping both before the user could read them.
+    # Here "Fails" errors out and "High" succeeds, so this only catches
+    # the bug if the warning survives alongside the success message.
+    from src import fit_analysis, ollama_client
+
+    storage.save_resume("Backend engineer, Python")
+    storage.save_matched([
+        {"company": "Fails", "title": "Backend", "link": "https://fails.example",
+         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None},
+        {"company": "High", "title": "Backend", "link": "https://high.example",
+         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None},
+    ])
+
+    def fake_analyze(resume, job, model=None):
+        if job["company"] == "Fails":
+            raise ollama_client.OllamaError("model unreachable")
+        return {"fit_score": 9, "fit_notes": "ok"}
+
+    monkeypatch.setattr(fit_analysis, "analyze", fake_analyze)
+
+    at = AppTest.from_function(_render).run()
+    at = at.button(key="match_score_btn").click().run()
+
+    assert not at.exception
+    assert any("model unreachable" in w.value for w in at.warning)
+    assert any("Scored 1 of 2 match(es)" in s.value for s in at.success)
 
 
 def test_saving_profile_persists_lists():

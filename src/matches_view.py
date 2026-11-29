@@ -57,17 +57,22 @@ def _conflict_dialog(record: dict, where: str, intent: str) -> None:
     target bucket can be the *same* bucket - e.g. this Matching Jobs record
     is still tagged "New" but a separate Applied record for the same
     company+title already exists (added some other way), and the user
-    clicks "Add to Applications" on it. "Also add it to Applied Positions"
-    would then create an actual second Applied record for one real job, not
-    resolve anything - so that option is only offered for a genuine
-    cross-bucket conflict (where != target); the same-bucket case only
-    offers syncing this record's own label to match reality.
+    clicks "Add to Applications" on it. Forcing it in would then create an
+    actual second Applied record for one real job, not resolve anything -
+    so a force action is only offered for a genuine cross-bucket conflict
+    (where != target); the same-bucket case only offers syncing this
+    record's own label to match reality.
 
     Applied -> Saved (where == "applied", intent == "save") is never
     offered as a force option either, even though it's a genuine
     cross-bucket conflict: it would move the posting backward (the user is
     further along than "merely saved"), which save_to_saved_jobs itself
-    also refuses to do regardless of force - see its docstring."""
+    also refuses to do regardless of force - see its docstring.
+
+    Saved -> Applied (where == "saved", intent == "apply") *is* offered,
+    but as a move, not a copy - see apply_to_applied_jobs's own docstring
+    for why forcing from "saved" always moves the existing Saved record
+    rather than leaving a duplicate behind."""
     bucket = "Saved Jobs" if where == "saved" else "Applied Positions"
     target = "Saved Jobs" if intent == "save" else "Applied Positions"
     key = _row_key(record)
@@ -93,19 +98,18 @@ def _conflict_dialog(record: dict, where: str, intent: str) -> None:
         st.caption(
             f"It's already in {bucket} - adding it to {target} would move it backward, so that's not offered here."
         )
-    elif st.button(f"Also add it to {target}", key=f"conflict_force_{key}", use_container_width=True):
-        try:
-            if intent == "save":
-                forced = job_matching.save_to_saved_jobs(record, force=True)
-            else:
+    elif where == "saved" and intent == "apply":
+        st.caption(f"This moves the existing {bucket} record to {target} - it won't be left behind in {bucket}.")
+        if st.button(f"Move it to {target}", key=f"conflict_force_{key}", use_container_width=True):
+            try:
                 forced = job_matching.apply_to_applied_jobs(record, force=True)
-        except OSError as exc:
-            st.error(f"Could not save: {exc}")
-        else:
-            if forced:
-                st.rerun()
+            except OSError as exc:
+                st.error(f"Could not save: {exc}")
             else:
-                st.error(not_found_msg)
+                if forced:
+                    st.rerun()
+                else:
+                    st.error(not_found_msg)
 
 
 def _row_key(record: dict) -> str:
@@ -147,6 +151,8 @@ def _save_profile_safely(profile: dict) -> None:
 
 def _report(counts: dict, label: str) -> None:
     bits = []
+    if counts.get("invalid"):
+        bits.append(f"{counts['invalid']} missing company/title or link")
     if counts["already_tracked"]:
         bits.append(f"{counts['already_tracked']} already tracked")
     if counts["filtered"]:
@@ -325,8 +331,11 @@ def _score(targets: list[dict]) -> None:
     for error in errors:
         st.warning(error)
     if len(errors) < len(targets):
+        # No st.rerun() here: it would wipe the warnings/success message
+        # just drawn above before the user can see them. render() already
+        # re-reads storage.load_matched() after this runs (see its own
+        # comment), so the scored records show up without one.
         st.success(f"Scored {len(targets) - len(errors)} of {len(targets)} match(es).")
-        st.rerun()
 
 
 def _fit_tier(score) -> str:
