@@ -13,24 +13,15 @@ posting link and extracting the company/title/description from it, e.g.:
 """
 import argparse
 import sys
-from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src import storage
+from src.job_ingestion_services import JobIngestionService
 
-
-def existing_link_location(link: str) -> str | None:
-    if not link:
-        return None
-    for record in storage.load_saved():
-        if record.get("link") == link:
-            return "saved"
-    for record in storage.load_applied():
-        if record.get("link") == link:
-            return "applied"
-    return None
+_BUCKET_LABELS = {"matched": "Matching Jobs", "saved": "Saved Jobs", "applied": "Applied Positions"}
+_ingestion_service = JobIngestionService()
 
 
 def main() -> None:
@@ -46,18 +37,10 @@ def main() -> None:
     parser.add_argument("--date-saved", default=None, help="YYYY-MM-DD, defaults to today")
     parser.add_argument("--date-applied", default=None, help="YYYY-MM-DD, applied only, defaults to today")
     parser.add_argument("--status", default="Applied", choices=storage.STATUS_OPTIONS)
-    parser.add_argument("--force", action="store_true", help="add even if the link already exists")
+    parser.add_argument("--force", action="store_true", help="add even if already tracked")
     args = parser.parse_args()
 
-    today = date.today().isoformat()
-
-    if not args.force:
-        where = existing_link_location(args.link)
-        if where:
-            print(f"Skipped: this link is already in {where} positions. Use --force to add anyway.")
-            return
-
-    record = {
+    candidate = {
         "company": args.company,
         "title": args.title,
         "link": args.link,
@@ -65,20 +48,23 @@ def main() -> None:
         "salary": args.salary,
         "notes": args.notes,
         "description": args.description,
+        "date_saved": args.date_saved,
     }
+    if args.kind == "applied":
+        candidate["date_applied"] = args.date_applied
+        candidate["status"] = args.status
 
-    if args.kind == "saved":
-        record["date_saved"] = args.date_saved or today
-        records = storage.load_saved()
-        records.append(record)
-        storage.save_saved(records)
-    else:
-        record["date_saved"] = args.date_saved or ""
-        record["date_applied"] = args.date_applied or today
-        record["status"] = args.status
-        records = storage.load_applied()
-        records.append(record)
-        storage.save_applied(records)
+    validator = _ingestion_service.validator
+    builder = validator.build_saved_record if args.kind == "saved" else validator.build_applied_record
+    result = _ingestion_service.ingest_tracked_record(candidate, args.kind, builder, force=args.force)
+
+    if not result["added"]:
+        if result["reason"] == "invalid":
+            print("Skipped: --company must not be blank.")
+        else:
+            bucket = _BUCKET_LABELS.get(result["already_tracked_in"], "tracked positions")
+            print(f"Skipped: this posting is already in {bucket}. Use --force to add anyway.")
+        return
 
     print(f"Added to {args.kind}: {args.company} - {args.title or '(no title)'}")
 

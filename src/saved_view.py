@@ -3,6 +3,9 @@ from datetime import date
 import streamlit as st
 
 from src import fit_analysis, job_extract, layout, ollama_client, storage
+from src.job_ingestion_services import JobIngestionService
+
+_ingestion_service = JobIngestionService()
 
 
 def _unverified_fields_warning(fields: dict) -> str:
@@ -187,25 +190,38 @@ def _render_add_job_popover() -> None:
                     except ollama_client.OllamaError as exc:
                         st.error(str(exc))
                     else:
-                        records = storage.load_saved()
-                        records.append({
+                        candidate = {
                             "company": fields["company"],
                             "title": fields["title"],
                             "link": link.strip(),
                             "location": fields["location"],
                             "salary": fields["salary"],
-                            "posting_status": storage.POSTING_STATUS_OPEN,
-                            "date_saved": date.today().isoformat(),
-                            "notes": "",
                             "description": description,
-                        })
-                        storage.save_saved(records)
-                        st.session_state["paste_popover_version"] = paste_version + 1
-                        st.success(f"Added {fields['company'] or 'position'} to Saved Positions.")
-                        warning = _unverified_fields_warning(fields)
-                        if warning:
-                            st.warning(warning)
-                        st.rerun()
+                        }
+                        result = _ingestion_service.ingest_tracked_record(
+                            candidate, "saved", _ingestion_service.validator.build_saved_record
+                        )
+                        if not result["added"]:
+                            # No rerun here - unlike a successful add, nothing
+                            # changed (no new widget version to advance to),
+                            # and this message would otherwise be wiped by
+                            # the rerun before the user ever sees it.
+                            if result["reason"] == "invalid":
+                                st.error(
+                                    "Couldn't identify a company for this posting - nothing was added. "
+                                    "Try pasting the job description yourself."
+                                )
+                            else:
+                                st.info(
+                                    f"{fields['company'] or 'This position'} is already tracked - not added again."
+                                )
+                        else:
+                            st.session_state["paste_popover_version"] = paste_version + 1
+                            st.success(f"Added {fields['company'] or 'position'} to Saved Positions.")
+                            warning = _unverified_fields_warning(fields)
+                            if warning:
+                                st.warning(warning)
+                            st.rerun()
 
 
 def _fit_tooltip(record: dict) -> str:

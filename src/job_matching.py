@@ -12,449 +12,94 @@ Sources:
   with scripts/add_match.py (see .claude/skills/find-matching-jobs).
 
 Everything here works on plain dicts and goes through storage, so the view
-and the CLI script share one code path.
+and the CLI script share one code path. Adding a brand-new candidate is
+src/job_ingestion_services/'s job, not this module's - add_candidates()
+below is a thin wrapper over JobIngestionService.ingest_matches() that
+also runs the post-add fit-scoring step (which belongs here, not in
+ingestion, since it calls Ollama). Posting identity/dedup (canonical_link,
+find_tracked, ...) and discovery-filter logic (extract_required_years,
+passes_experience_filter, passes_profile_filters) live in that package's
+JobIdentityMatcher/JobValidator now; the names below are thin
+compatibility wrappers so every existing caller of this module keeps
+working unchanged.
+
+JobIdentityMatcher itself does no file I/O (see its own docstring) - the
+find_tracked()/tracked_identities() wrappers below are this module's own
+small storage-loading adapter around it, kept here (rather than in
+job_ingestion_services) because they exist purely for this module's own
+lifecycle operations below (save_to_saved_jobs, apply_to_applied_jobs,
+mark_status_from_reality, tracked_elsewhere, score_matches), which are
+unrelated to ingestion and out of that package's scope.
 """
 
 import datetime as dt
-import re
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from src import fit_analysis, gmail_client, job_extract, ollama_client, storage
+from src.job_ingestion_services import JobIngestionService
 
-# LinkedIn job links come in several shapes for the same posting
-# (/jobs/view/<id>/, /comm/jobs/view/<id>?trackingId=..., ?currentJobId=<id>
-# on the recommendations page). The numeric id is the only stable part.
-_LINKEDIN_JOB_ID_RE = re.compile(r"linkedin\.com/(?:comm/)?jobs/view/(?:[^/?#]*-)?(\d+)", re.IGNORECASE)
-_LINKEDIN_CURRENT_JOB_RE = re.compile(r"[?&]currentJobId=(\d+)", re.IGNORECASE)
+_ingestion_service = JobIngestionService()
+_identity_matcher = _ingestion_service.identity_matcher
+_validator = _ingestion_service.validator
 
-# Query params that only track where a click came from - never part of
-# which posting a link points at.
-_TRACKING_PARAMS = {"trackingid", "refid", "trk", "utm_source", "utm_medium", "utm_campaign", "utm_term",
-                    "utm_content", "lipi", "midtoken", "midsig", "eid", "otptoken", "ref", "src", "source"}
-
-# A years-of-experience mention anywhere in the same clause as one of these
-# words is a preference, not a requirement - "3+ years preferred" must never
-# count as what the posting requires. Scoped to the comma-separated clause
-# containing the match (see extract_required_years), not the whole sentence -
-# a sentence can state the overall requirement in one clause and a separate
-# preferred add-on in another ("6+ years required, with 2+ years of
-# Kubernetes preferred"), and the first clause's figure must still count.
-_EXPERIENCE_PREFERENCE_MARKERS_RE = re.compile(
-    r"\b(preferred|nice[\s-]to[\s-]have|a\s+plus|is\s+a\s+plus|bonus|desirable|ideally|advantage)\b",
-    re.IGNORECASE,
-)
-_CLAUSE_SPLIT_RE = re.compile(r"[,\n]\s*")
-# A years-of-experience mention near any of these is scoped to one named
-# technology, not the posting's overall requirement - "5+ years focused on
-# .NET Core/C#" is about .NET, not the role as a whole. Deliberately just
-# these two explicit phrases, not a general "experience with/in/using
-# <Capitalized word>" pattern: that used to also match ordinary, non-tech
-# capitalized phrases ("...experience in Backend development"), and its
-# window-boundary reach from the match varied depending on which of
-# _EXPERIENCE_YEARS_PATTERNS matched (whether the match ended at "years" or
-# at "experience"), so the same posting text could be scoped or not
-# depending on which pattern happened to fire - "5+ years of experience
-# with Python" and "5 years of experience with Python" used to disagree on
-# exactly this.
-_EXPERIENCE_TECH_SCOPE_MARKERS_RE = re.compile(
-    r"\bfocused on\b|\bspecifically (?:in|with)\b",
-    re.IGNORECASE,
-)
-# A requirements/qualifications heading marks where a posting's actual ask
-# starts - everything before it is typically "About us" company-blurb
-# preamble, which can state its own years-in-business figure ("With over 20
-# years of experience in fintech...", "Founded 15+ years ago...") that must
-# never be mistaken for the role's own required-years figure. When one of
-# these headings is found, only the text from it onward is searched; a
-# posting with no such heading (most of the short, single-paragraph ones)
-# is searched in full, as before.
-_REQUIREMENTS_HEADING_RE = re.compile(
-    r"\b(?:requirements?|qualifications?|what\s+you(?:'ll|\s+will)\s+(?:bring|need)|"
-    r"must[\s-]haves?|minimum\s+qualifications?|who\s+you\s+are)\s*:",
-    re.IGNORECASE,
-)
-# A heading qualified by one of these on the same line, however many other
-# words sit in between ("Preferred qualifications:", "Preferred Skills and
-# Qualifications:", "Nice-to-have qualifications:") introduces an optional/
-# extra section, not the posting's actual ask - the opposite of what
-# _REQUIREMENTS_HEADING_RE is looking for. Checked against the heading's
-# own line only, up to the heading match (see extract_required_years), not
-# baked into _REQUIREMENTS_HEADING_RE itself as a lookbehind (a lookbehind's
-# alternatives must all be the same fixed width in Python's re) and not a
-# plain fixed-size lookback window either - a window wide enough to reach
-# across several words ("Preferred Skills and Qualifications:") is also
-# wide enough to wrongly reach up into an unrelated *previous* line (e.g. a
-# benefits bullet ending in "...performance bonus" right above a real
-# "Requirements:" heading), since whitespace (\s) matches a newline too.
-_HEADING_QUALIFIER_RE = re.compile(
-    r"\b(?:preferred|nice[\s-]to[\s-]have|bonus|desired|additional|optional)\b[^\n.:;]*$",
-    re.IGNORECASE,
-)
-# Matches the shapes postings actually use for a required-years figure:
-# "5+ years", "3-5 years"/"3 to 5 years" (only the lower bound matters -
-# see extract_required_years), "minimum of 5 years"/"at least 5 years", and
-# a plain "5 years" as a fallback for postings that drop the "+". The last
-# pattern allows a few words between "of" and "experience" ("5 years of
-# backend development experience", "4 years of professional experience") -
-# requiring them to sit directly adjacent, as the literal "years of
-# experience" wording did, missed both of those common, real phrasings
-# entirely.
-_EXPERIENCE_YEARS_PATTERNS = [
-    re.compile(r"(\d{1,2})\s*\+\s*years?", re.IGNORECASE),           # "5+ years"
-    re.compile(r"\+\s*(\d{1,2})\s*years?", re.IGNORECASE),           # "+5 years" (leading plus)
-    re.compile(r"(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*\+?\s*years?", re.IGNORECASE),
-    re.compile(r"(?:minimum(?:\s+of)?|at least|min\.?)\s*(\d{1,2})\s*years?", re.IGNORECASE),
-    re.compile(r"(\d{1,2})\s*years?\s+of\s+(?:\w+\s+){0,3}experience\b", re.IGNORECASE),
-]
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.;\n])\s+")
-
-
-def canonical_link(link: str) -> str:
-    """A comparable form of a job link, so the same posting found by two
-    sources (a Gmail alert's /comm/ tracking link and Claude's /jobs/view/
-    link, say) is recognized as one."""
-    link = (link or "").strip()
-    if not link:
-        return ""
-    match = _LINKEDIN_JOB_ID_RE.search(link) or _LINKEDIN_CURRENT_JOB_RE.search(link)
-    if match and "linkedin.com" in link.lower():
-        return f"https://www.linkedin.com/jobs/view/{match.group(1)}/"
-    parts = urlsplit(link)
-    query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if k.lower() not in _TRACKING_PARAMS])
-    host = parts.netloc.lower().removeprefix("www.")
-    return urlunsplit((parts.scheme.lower() or "https", host, parts.path.rstrip("/"), query, ""))
-
-
-def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "").strip().lower())
-
-
-def _identity(record: dict) -> tuple[str, str]:
-    return _norm(record.get("company", "")), _norm(record.get("title", ""))
+# Thin compatibility aliases/wrappers - posting identity/dedup now lives in
+# JobIdentityMatcher (see its own docstring for why), kept reachable here
+# since matches_view.py, scripts/*, and this module's own lifecycle
+# functions below all call these by their job_matching.* name.
+canonical_link = _identity_matcher.canonicalize_link
+_identity = _identity_matcher.identity_key
 
 
 def find_tracked(candidate: dict, matched: list[dict] | None = None) -> str | None:
-    """Where this candidate already lives: "saved", "applied", "matched", or
-    None. Matches by canonical link first, then by company + title - but
-    only when at least one side has no link to go by. Two records that each
-    carry a real, different link are two distinct postings (one company can
-    have several open roles with the same title), not a duplicate of each
-    other, however alike their company+title look.
-
-    Checks "applied" before "saved" - a posting tracked in both (e.g.
-    applied to outside the app while an older Saved copy still exists) must
-    report the furthest-along bucket, never the earlier one: callers
-    (mark_status_from_reality, the conflict dialog) use this to decide what
-    a match's status tag should say, and reporting "saved" here would let
-    an already-applied posting get relabeled backward - see this project's
-    rule that a status move never regresses to an earlier pipeline stage."""
-    link = canonical_link(candidate.get("link", ""))
-    identity = _identity(candidate)
-    has_identity = all(identity)
-    groups = [
-        ("applied", storage.load_applied()),
-        ("saved", storage.load_saved()),
-        ("matched", storage.load_matched() if matched is None else matched),
-    ]
-    for where, records in groups:
-        for r in records:
-            r_link = canonical_link(r.get("link", ""))
-            if link and r_link == link:
-                return where
-            if has_identity and _identity(r) == identity:
-                if link and r_link and r_link != link:
-                    continue
-                return where
-    return None
+    """Storage-loading wrapper over JobIdentityMatcher.find_tracked() for
+    this module's own lifecycle operations - see this module's own
+    docstring for why this adapter lives here rather than in
+    job_ingestion_services. `matched` keeps its old meaning: an override
+    for the Matching Jobs list (a caller checking a match against the
+    *other* matches, e.g.), with Saved/Applied always loaded fresh."""
+    return _identity_matcher.find_tracked(
+        candidate,
+        matched=storage.load_matched() if matched is None else matched,
+        saved=storage.load_saved(),
+        applied=storage.load_applied(),
+    )
 
 
 def tracked_identities() -> list[dict]:
-    """Every already-tracked posting (Matching Jobs, Saved Jobs, Applied
-    Positions) as a light {where, company, title, link, canonical_link} row
-    - for the find-matching-jobs skill to check a search-results listing
-    against *before* spending time opening each card. A canonical_link match
-    is a certain duplicate (the same posting, however it was found); a
-    company+title match alone is only a possible one, since one company can
-    open more than one role with the same title. This never decides
-    anything on its own - add_candidates()/find_tracked() still run their
-    own check at write time and are the real authority."""
-    rows = []
-    for where, records in (
-        ("matched", storage.load_matched()),
-        ("saved", storage.load_saved()),
-        ("applied", storage.load_applied()),
-    ):
-        for r in records:
-            rows.append({
-                "where": where,
-                "company": r.get("company", ""),
-                "title": r.get("title", ""),
-                "link": r.get("link", ""),
-                "canonical_link": canonical_link(r.get("link", "")),
-            })
-    return rows
+    return _identity_matcher.tracked_identities(storage.load_matched(), storage.load_saved(), storage.load_applied())
 
 
-# The only sources where a human or Claude actually opened the posting and
-# confirmed it was still accepting applications before adding it - see
-# .claude/skills/find-matching-jobs's step 7. Gmail job-alert emails and
-# Google Jobs/SerpAPI results are never opened first; stamping those Open
-# by default would be a guess, not a confirmation, and apply_posting_check's
-# no-downgrade rule would then protect that guess forever.
-_VERIFIED_OPEN_SOURCES = {storage.MATCH_SOURCE_LINKEDIN, storage.MATCH_SOURCE_GOOGLE_CLAUDE}
+def _find_index(records: list[dict], record: dict) -> int | None:
+    return _identity_matcher.find_index(records, record)
 
 
-def _clean_candidate(candidate: dict, source: str) -> dict:
-    record = {col: "" for col in storage.MATCHED_COLUMNS}
-    for col in storage.MATCHED_COLUMNS:
-        value = candidate.get(col)
-        if value is not None:
-            record[col] = value.strip() if isinstance(value, str) else value
-    record["source"] = record["source"] or source
-    record["date_found"] = record["date_found"] or dt.date.today().isoformat()
-    record["match_status"] = storage.MATCH_STATUS_NEW
-    record["fit_score"] = candidate.get("fit_score")
-    if not record["posting_status"]:
-        if record["source"] in _VERIFIED_OPEN_SOURCES:
-            # The find-matching-jobs skill only ever adds a candidate from
-            # these sources after opening it and confirming it's still
-            # accepting applications - so this is a real confirmation.
-            record["posting_status"] = storage.POSTING_STATUS_OPEN
-            record["posting_checked_at"] = record["posting_checked_at"] or dt.date.today().isoformat()
-        else:
-            record["posting_status"] = storage.POSTING_STATUS_UNKNOWN
-    return record
+def _find_corresponding(records: list[dict], candidate: dict) -> int | None:
+    return _identity_matcher.find_corresponding(records, candidate)
 
 
-def _clause_spans(sentence: str) -> list[tuple[int, int]]:
-    """The comma- or newline-separated clauses of one sentence, as (start,
-    end) offsets into it. Newlines count as clause breaks too, not just
-    commas - a bulleted requirements list ("4+ years of X\nY - Advantage")
-    has no commas at all, so without this an unrelated "Advantage" bullet
-    further down would poison every other bullet in the same block into
-    looking preference-scoped."""
-    spans, pos = [], 0
-    for m in _CLAUSE_SPLIT_RE.finditer(sentence):
-        spans.append((pos, m.start()))
-        pos = m.end()
-    spans.append((pos, len(sentence)))
-    return spans
-
-
-def extract_required_years(description: str) -> int | None:
-    """The posting's stated *overall* required minimum years of experience,
-    or None when it isn't stated or isn't clear enough to say. Deliberately
-    narrow, not a general NLP reading of the posting:
-
-    - Only counts a mention clause-scoped away from preference markers
-      ("preferred", "nice to have", "a plus", ...) - those describe what's
-      wanted, not what's required. Scoped to the comma-separated clause
-      containing the match, not the whole sentence, so a sentence that
-      states the overall requirement in one clause and a separate preferred
-      add-on in another ("6+ years of backend experience required, with 2+
-      years of Kubernetes preferred") still counts the first clause's
-      figure - a bug this fixed: the preference check used to run over the
-      whole sentence and threw away the earlier, clearly-required figure.
-    - Only counts a mention not locally scoped to one named technology
-      ("5+ years focused on .NET Core/C#" is about .NET, not the role as a
-      whole) - checked in a window around the match, not the whole
-      sentence, so an earlier *overall* figure in the same sentence (as in
-      "6+ years of software development experience, with at least 5+ years
-      focused on .NET Core/C#") is still counted even though a later
-      clause in that same sentence is tech-scoped.
-    - For a range ("3-5 years"), only the lower bound is used - see
-      job_matching's callers for why (the configured bounds compare against
-      the posting's minimum, not its maximum).
-    - Picks whichever qualifying mention appears first in reading order,
-      on the assumption postings state the headline requirement before any
-      narrower caveat.
-    - Drops the entire section under a heading qualified by "preferred"/
-      "bonus"/"nice-to-have"/etc ("Preferred qualifications:") wherever it
-      falls - not just when a later, unqualified heading exists to fall
-      back on: a qualified heading's own section is never the posting's
-      actual ask, so a figure under it (even as the *only* heading in the
-      text) must never be read as required just because nothing else was
-      left to exclude it. Then ignores everything before the first
-      surviving (unqualified) heading, if any, dropping any "About us"
-      preamble the same way. See _REQUIREMENTS_HEADING_RE and
-      _HEADING_QUALIFIER_RE.
-    """
-    if not description:
-        return None
-    headings = list(_REQUIREMENTS_HEADING_RE.finditer(description))
-    if headings:
-        kept, cursor = [], 0
-        for i, heading in enumerate(headings):
-            line_start = description.rfind("\n", 0, heading.start()) + 1
-            if _HEADING_QUALIFIER_RE.search(description[line_start:heading.start()]):
-                section_end = headings[i + 1].start() if i + 1 < len(headings) else len(description)
-                kept.append(description[cursor:heading.start()])
-                cursor = section_end
-        kept.append(description[cursor:])
-        description = "".join(kept)
-        remaining_heading = _REQUIREMENTS_HEADING_RE.search(description)
-        if remaining_heading:
-            description = description[remaining_heading.start():]
-    best_years, best_pos, offset = None, None, 0
-    for sentence in _SENTENCE_SPLIT_RE.split(description):
-        sentence_start = offset
-        offset += len(sentence) + 1
-        clause_spans = _clause_spans(sentence)
-        for pattern in _EXPERIENCE_YEARS_PATTERNS:
-            for m in pattern.finditer(sentence):
-                clause_start, clause_end = next(
-                    (s, e) for s, e in clause_spans if s <= m.start() < e
-                )
-                if _EXPERIENCE_PREFERENCE_MARKERS_RE.search(sentence[clause_start:clause_end]):
-                    continue
-                window = sentence[max(0, m.start() - 60):m.end() + 20]
-                if _EXPERIENCE_TECH_SCOPE_MARKERS_RE.search(window):
-                    continue
-                absolute_pos = sentence_start + m.start()
-                if best_pos is None or absolute_pos < best_pos:
-                    best_years, best_pos = int(m.group(1)), absolute_pos
-    return best_years
-
-
-def passes_experience_filter(candidate: dict, profile: dict) -> tuple[bool, int | None, str]:
-    """Whether a candidate's stated required experience fits the profile's
-    configured (min, max) years bounds, inclusively. Returns (passes,
-    required_years, reason) - reason is only meaningful when passes is
-    False, for the caller to report *why*:
-
-    - "" when there's no active filter (both bounds unset) - always passes.
-    - "out_of_range" when a required-years figure was found but falls
-      outside the configured bounds.
-    - "ambiguous_or_missing" when the filter is active, the posting *has* a
-      description, but its required years couldn't be determined from it -
-      never silently included or silently dropped without a reason, since
-      neither "assume it fits" nor "assume it doesn't" is actually true
-      here.
-
-    A candidate with no description at all (Gmail job-alert emails never
-    carry one - see gmail_alert_candidates) always passes regardless of the
-    filter: unlike a real posting whose text simply doesn't mention years,
-    there's no text here to have been ambiguous about, so there's nothing to
-    judge the candidate against. Treating that the same as "ambiguous"
-    would silently drop every Gmail-sourced candidate the moment an
-    experience filter is configured.
-    """
-    min_years = profile.get("min_experience_years")
-    max_years = profile.get("max_experience_years")
-    if min_years is None and max_years is None:
-        return True, None, ""
-    description = (candidate.get("description") or "").strip()
-    if not description:
-        return True, None, ""
-    required = extract_required_years(description)
-    if required is None:
-        return False, None, "ambiguous_or_missing"
-    lo = min_years if min_years is not None else 0
-    hi = max_years if max_years is not None else float("inf")
-    if lo <= required <= hi:
-        return True, required, ""
-    return False, required, "out_of_range"
-
-
-def passes_profile_filters(candidate: dict, profile: dict) -> bool:
-    """Drop a candidate whose title hits one of the profile's exclude
-    keywords (e.g. "senior", "frontend", "team lead"). Title-only,
-    deliberately: a description is full of incidental mentions that don't
-    describe the role itself (a Backend Engineer posting that happens to
-    say "reports to the Team Lead", or "mentor Jr engineers as a Senior
-    member of the team") - matching against the whole text excluded
-    otherwise-good, in-range candidates on exactly this kind of false
-    positive."""
-    excludes = [_norm(k) for k in profile.get("exclude_keywords", []) if _norm(k)]
-    if not excludes:
-        return True
-    haystack = _norm(candidate.get("title", ""))
-    return not any(k in haystack for k in excludes)
+# Thin compatibility aliases - discovery-filter logic now lives in
+# JobValidator, applied only to candidates destined for Matching Jobs
+# (see JobIngestionService.ingest_matches).
+extract_required_years = _validator.extract_required_years
+passes_experience_filter = _validator.passes_experience_filter
+passes_profile_filters = _validator.passes_profile_filters
 
 
 def add_candidates(candidates: list[dict], source: str, profile: dict | None = None) -> dict:
-    """Append new candidates to matched_jobs.json, then immediately fit-score
-    whichever of them don't already carry a score, so a match never sits
-    unscored just because no one has clicked "Score fit" yet. Returns
-    counts: {"added": n, "already_tracked": n, "filtered": n, "invalid": n,
-    "experience_filtered": n, "experience_unknown": n, "score_errors": [...]}.
-    A candidate needs a company plus either a title or a link to be kept -
-    a company with neither has nothing find_tracked()/_row_key can key off
-    of, so two such candidates would be indistinguishable from each other
-    (a duplicate Streamlit widget key, crashing the whole page) rather than
-    merely unscoreable."""
-    profile = profile if profile is not None else storage.load_match_profile()
-    matched = storage.load_matched()
-    counts = {
-        "added": 0, "already_tracked": 0, "filtered": 0, "invalid": 0,
-        "experience_filtered": 0, "experience_unknown": 0, "score_errors": [],
-    }
-    added_records = []
-    for raw in candidates:
-        has_company = bool((raw.get("company") or "").strip())
-        has_identity_field = bool((raw.get("title") or "").strip()) or bool((raw.get("link") or "").strip())
-        if not has_company or not has_identity_field:
-            counts["invalid"] += 1
-            continue
-        if find_tracked(raw, matched):
-            counts["already_tracked"] += 1
-            continue
-        if not passes_profile_filters(raw, profile):
-            counts["filtered"] += 1
-            continue
-        exp_ok, required_years, exp_reason = passes_experience_filter(raw, profile)
-        if not exp_ok:
-            counts["experience_unknown" if exp_reason == "ambiguous_or_missing" else "experience_filtered"] += 1
-            continue
-        record = _clean_candidate(raw, source)
-        if required_years is not None:
-            record["required_years_min"] = required_years
-        matched.append(record)
-        added_records.append(record)
-        counts["added"] += 1
+    """Append new candidates to matched_jobs.json via JobIngestionService.
+    ingest_matches(), then immediately fit-score whichever of them don't
+    already carry a score, so a match never sits unscored just because no
+    one has clicked "Score fit" yet. Returns counts: {"added": n,
+    "already_tracked": n, "filtered": n, "invalid": n,
+    "experience_filtered": n, "experience_unknown": n, "score_errors":
+    [...]}."""
+    counts = _ingestion_service.ingest_matches(candidates, source, profile)
+    added_records = counts.pop("added_records")
+    counts["score_errors"] = []
     if counts["added"]:
-        storage.save_matched(matched)
         unscored = [r for r in added_records if r.get("fit_score") in (None, "")]
         if unscored:
             counts["score_errors"], _ = score_matches(unscored)
     return counts
-
-
-def _find_index(records: list[dict], record: dict) -> int | None:
-    link = canonical_link(record.get("link", ""))
-    for i, r in enumerate(records):
-        if link and canonical_link(r.get("link", "")) == link:
-            return i
-    identity = _identity(record)
-    for i, r in enumerate(records):
-        if _identity(r) == identity:
-            return i
-    return None
-
-
-def _find_corresponding(records: list[dict], candidate: dict) -> int | None:
-    """Find the one record in `records` (a *different* list, e.g. Saved Jobs)
-    that corresponds to `candidate` - the same matching rule find_tracked()
-    uses, not _find_index()'s plainer company+title fallback. _find_index's
-    fallback would happily match any record sharing a company+title even
-    when it (or candidate) also carries a real link that points elsewhere -
-    fine for _find_index's own use (locating a record within its own list,
-    normally unique), but wrong across two lists where a second, unrelated
-    record can share that company+title. Also requires a non-empty
-    company+title, unlike _find_index, so two records with neither set don't
-    spuriously "match"."""
-    link = canonical_link(candidate.get("link", ""))
-    identity = _identity(candidate)
-    has_identity = all(identity)
-    for i, r in enumerate(records):
-        r_link = canonical_link(r.get("link", ""))
-        if link and r_link == link:
-            return i
-        if has_identity and _identity(r) == identity:
-            if link and r_link and r_link != link:
-                continue
-            return i
-    return None
 
 
 def apply_posting_check(record: dict, confirmed: str | None, checked_at: str) -> None:
@@ -724,8 +369,8 @@ def gmail_alert_candidates(
     Deliberately doesn't pass build_new_opportunities_query any companies
     to exclude by subject - unlike Mail Inbox's own _scan_opportunities,
     which has no further dedup and so excludes by company there to avoid
-    clutter, every candidate this returns still goes through
-    add_candidates()'s own find_tracked() posting-level dedup (by link,
+    clutter, every candidate this returns still goes through JobIngestion
+    Service.ingest_matches()'s own find_tracked() posting-level dedup (by link,
     falling back to company+title) before being added. Excluding a whole
     company by subject here, instead, silently hid a second, genuinely new
     and untracked role at a company already tracked for a different one -

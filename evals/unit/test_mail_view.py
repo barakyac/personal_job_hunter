@@ -991,7 +991,8 @@ def test_adding_opportunity_creates_saved_position_and_marks_added(monkeypatch):
     assert saved[0]["company"] == "Acme"
     assert saved[0]["title"] == "Backend Engineer"
     assert saved[0]["link"] == ""
-    assert saved[0]["posting_status"] == storage.POSTING_STATUS_OPEN
+    # A job-alert email is not itself confirmation the posting is open.
+    assert saved[0]["posting_status"] == storage.POSTING_STATUS_UNKNOWN
     assert "Backend Engineer at Acme" in saved[0]["notes"]
     assert not any(b.key == "add_opportunity_opp-1" for b in at.button)
     assert any("Added to Saved Positions" in c.value for c in at.caption)
@@ -1949,9 +1950,80 @@ def test_find_untracked_applications_falls_back_to_company_only_when_title_is_bl
     assert not any(b.key == "add_unlisted_app-5" for b in at.button)
 
 
+def test_add_opportunity_as_saved_skips_the_same_posting_already_saved(monkeypatch):
+    """JobIdentityMatcher (via JobIngestionService) is the sole duplicate
+    guard for opportunities - no company-level pre-check runs before it
+    (see test_adding_opportunity_for_a_distinct_role_at_an_already_tracked_
+    company_is_added for why one was removed)."""
+    from src import mail_view
+
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+            "company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""
+        },
+    )
+    monkeypatch.setattr(
+        gmail_client, "get_message_link", lambda msg_id, service=None, company="", title="": "https://acme.example/jobs/1"
+    )
+    monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "")
+
+    msg = {"id": "opp-1", "subject": "Backend Engineer at Acme", "snippet": "New job alert"}
+    company, added = mail_view._add_opportunity_as_saved(msg)
+
+    assert added is False
+    assert company == "Acme"
+    assert storage.load_saved() == [
+        {"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}
+    ]
+
+
+def test_add_unlisted_as_applied_has_a_dedup_safety_net_below_the_pre_check(monkeypatch):
+    from src import mail_view
+
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    monkeypatch.setattr(
+        gmail_client, "get_message_link", lambda msg_id, service=None, company="", title="": "https://acme.example/jobs/1"
+    )
+    monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "")
+
+    item = {
+        "msg": {"id": "app-1", "subject": "Thank you for applying to Acme"},
+        "fields": {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""},
+    }
+    added = mail_view._add_unlisted_as_applied(item)
+
+    assert added is False
+    assert storage.load_applied() == [
+        {"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}
+    ]
+
+
+def test_add_unlisted_as_applied_reports_a_missing_company_distinctly_from_already_tracked(monkeypatch):
+    # Regression guard: an "invalid" (no usable company) result used to be
+    # stored under the same "skipped" session-state action as a real
+    # duplicate, which _render_unlisted_application showed as "already
+    # tracked" - wrong, since nothing was written anywhere.
+    from src import mail_view
+
+    item = {
+        "msg": {"id": "app-9", "subject": "Thank you for applying"},
+        "fields": {"company": "", "title": "Backend Engineer", "location": "", "salary": ""},
+    }
+    added = mail_view._add_unlisted_as_applied(item)
+
+    assert added is False
+    assert storage.load_applied() == []
+    assert mail_view.st.session_state[mail_view.UNLISTED_ACTIONS_KEY]["app-9"] == "invalid"
+
+
 def test_adding_opportunity_already_saved_skips_without_duplicating(monkeypatch):
+    # Same company AND same title, with no link on either side - a genuine
+    # duplicate under JobIdentityMatcher's company+title fallback.
     _connect_with_one_opportunity(monkeypatch)
-    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "", "date_saved": "2026-01-01"}])
 
     monkeypatch.setattr(
         job_extract,
@@ -1966,15 +2038,17 @@ def test_adding_opportunity_already_saved_skips_without_duplicating(monkeypatch)
 
     assert not at.exception
     assert storage.load_saved() == [
-        {"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}
+        {"company": "Acme", "title": "Backend Engineer", "link": "", "date_saved": "2026-01-01"}
     ]
     assert any("Already tracked" in c.value for c in at.caption)
     assert not any(b.key == "add_opportunity_opp-1" for b in at.button)
 
 
 def test_adding_opportunity_already_applied_skips_without_duplicating(monkeypatch):
+    # Same company AND same title - see the test above for why both must
+    # match for this to be a real duplicate rather than a distinct role.
     _connect_with_one_opportunity(monkeypatch)
-    storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "status": "Applied"}])
 
     monkeypatch.setattr(
         job_extract,
@@ -1992,14 +2066,67 @@ def test_adding_opportunity_already_applied_skips_without_duplicating(monkeypatc
     assert any("Already tracked" in c.value for c in at.caption)
 
 
-def test_save_all_skips_already_tracked_companies_without_duplicating(monkeypatch):
-    _connect_with_two_opportunities(monkeypatch)
-    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
+def test_adding_opportunity_for_a_distinct_role_at_an_already_tracked_company_is_added(monkeypatch):
+    """Regression guard for the bug report: mail_view used to reject an
+    opportunity purely because its *company* was already tracked, even
+    when the role (title) was different and neither side had a link to
+    compare - silently dropping a real, distinct second opening. There is
+    no company-level pre-check any more; JobIdentityMatcher alone decides,
+    and it never matches on company alone."""
+    _connect_with_one_opportunity(monkeypatch)
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "", "date_saved": "2026-01-01"}])
 
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
         lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+            "company": "Acme", "title": "Data Engineer", "location": "", "salary": ""
+        },
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="add_opportunity_opp-1").click().run()
+
+    assert not at.exception
+    saved = storage.load_saved()
+    assert len(saved) == 2
+    assert any(r["title"] == "Data Engineer" for r in saved)
+    assert any("Added to Saved Positions" in c.value for c in at.caption)
+
+
+def test_opportunity_with_no_extractable_company_is_reported_distinctly_from_already_tracked(monkeypatch):
+    # Regression guard: ingest_tracked_record's "invalid" (no usable
+    # company) result used to be rendered identically to a real duplicate
+    # ("already tracked") - misleading, since nothing was actually saved
+    # anywhere and the real reason was a failed extraction.
+    _connect_with_one_opportunity(monkeypatch)
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+            "company": "", "title": "Backend Engineer", "location": "", "salary": ""
+        },
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="add_opportunity_opp-1").click().run()
+
+    assert not at.exception
+    assert storage.load_saved() == []
+    assert any("Couldn't identify a company" in c.value for c in at.caption)
+    assert not any("already tracked" in c.value.lower() for c in at.caption)
+
+
+def test_save_all_skips_true_duplicates_but_adds_a_distinct_role_at_the_same_company(monkeypatch):
+    _connect_with_two_opportunities(monkeypatch)
+    storage.save_saved([{"company": "Acme", "title": "Engineer", "link": "", "date_saved": "2026-01-01"}])
+
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+            # The Acme opportunity is a true duplicate (same title, no
+            # link either side); the Globex one is a distinct company+role.
             "company": "Acme" if "Acme" in subject else "Globex",
             "title": "Engineer",
             "location": "",

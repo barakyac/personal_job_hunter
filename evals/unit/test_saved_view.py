@@ -39,7 +39,67 @@ def test_paste_popover_creates_saved_position(monkeypatch):
     assert records[0]["salary"] == "100k"
     assert records[0]["description"] == "We are Acme, hiring a Backend Engineer."
     assert records[0]["link"] == "https://acme.example/jobs/1"
-    assert records[0]["posting_status"] == storage.POSTING_STATUS_OPEN
+    # Nobody has confirmed this posting is still accepting applications -
+    # pasting a link is not itself a confirmation, so it defaults Unknown.
+    assert records[0]["posting_status"] == storage.POSTING_STATUS_UNKNOWN
+
+
+def test_paste_popover_reports_a_missing_company_distinctly_from_already_tracked(monkeypatch):
+    # Regression guard: ingest_tracked_record's "invalid" (no usable
+    # company) result used to be shown with the same "already tracked"
+    # message as a real duplicate - misleading, since nothing here is
+    # actually tracked anywhere.
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description: {"company": "", "title": "Backend Engineer", "location": "", "salary": ""},
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("Some posting with no clear company.")
+    at.button(key="create_from_paste_btn").click().run()
+
+    assert not at.exception
+    assert storage.load_saved() == []
+    assert any("Couldn't identify a company" in e.value for e in at.error)
+    assert not any("already tracked" in i.value for i in at.info)
+
+
+def test_paste_popover_skips_a_posting_already_in_saved_jobs_without_duplicating(monkeypatch):
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("We are Acme, hiring a Backend Engineer.")
+    at.button(key="create_from_paste_btn").click().run()
+
+    assert not at.exception
+    assert len(storage.load_saved()) == 1
+    assert any("already tracked" in i.value for i in at.info)
+
+
+def test_paste_popover_skips_a_posting_already_in_applied_positions_without_duplicating(monkeypatch):
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("We are Acme, hiring a Backend Engineer.")
+    at.button(key="create_from_paste_btn").click().run()
+
+    assert not at.exception
+    assert storage.load_saved() == []
+    assert any("already tracked" in i.value for i in at.info)
 
 
 def test_fit_help_shows_truncated_notes_even_with_no_fit_detail_fields():

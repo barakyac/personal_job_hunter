@@ -44,6 +44,21 @@ def test_create_application_writes_the_record():
     assert applied[0]["date_applied"] == "2026-01-02"
 
 
+def test_create_application_skips_a_duplicate_already_saved_without_duplicating():
+    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "https://acme.example/1"}])
+
+    from datetime import date
+
+    from src import applications_view
+
+    result = applications_view._create_application(
+        "Acme", "Backend", "https://acme.example/1", "Remote", date(2026, 1, 2), "Applied"
+    )
+
+    assert result == {"added": False, "reason": "already_tracked", "already_tracked_in": "saved"}
+    assert storage.load_applied() == []
+
+
 def test_table_view_shows_the_bulk_editor():
     storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
 
