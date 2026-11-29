@@ -4,11 +4,13 @@ imports via scripts/add_match.py, and manual additions from the UI or
 scripts/add_entry.py) goes through to land a new posting in Matching
 Jobs, Saved Jobs, or Applied Positions.
 
-JobIngestionService is the only component in this package that talks to
-storage.py - JobValidator and JobIdentityMatcher are both pure. No
-Streamlit rendering, no session-state reads/writes here either - every
-caller (a view, a script) passes in plain candidate dicts and gets back
-plain counts/results.
+JobIngestionService still reads storage.py directly for duplicate checks
+(load_matched/load_saved/load_applied) and profile loading - but every
+new-record write goes through JobDataSaver (src/data_saver_dir) instead of
+calling storage.py's save_* functions itself. JobValidator and
+JobIdentityMatcher are both pure. No Streamlit rendering, no
+session-state reads/writes here either - every caller (a view, a script)
+passes in plain candidate dicts and gets back plain counts/results.
 
 NO DELETIONS OR MOVES: every method here only ever appends a new record
 to the collection it was asked to add to. Nothing here removes an
@@ -21,23 +23,31 @@ which never call into this one either.
 from typing import Callable
 
 from src import storage
+from src.data_saver_dir import JobDataSaver
 from src.job_ingestion_services.job_identity_matcher import JobIdentityMatcher
 from src.job_ingestion_services.job_validator import JobValidator
 
 
 class JobIngestionService:
-    """Takes a JobValidator and a JobIdentityMatcher in its constructor
-    (both optional, defaulting to a plain instance of each) rather than a
-    dependency-injection framework - this is just two collaborator objects
-    a caller can swap for a test double if it ever needs to, same as
-    passing any other argument. `validator`/`identity_matcher` are public
-    attributes so callers that also need to build a record directly (see
-    ingest_tracked_record's `build_record` parameter) can reuse this same
-    validator instance instead of constructing a second one."""
+    """Takes a JobValidator, a JobIdentityMatcher, and a JobDataSaver in
+    its constructor (all optional, defaulting to a plain instance of each)
+    rather than a dependency-injection framework - these are just
+    collaborator objects a caller can swap for a test double if it ever
+    needs to, same as passing any other argument. `validator`/
+    `identity_matcher` are public attributes so callers that also need to
+    build a record directly (see ingest_tracked_record's `build_record`
+    parameter) can reuse this same validator instance instead of
+    constructing a second one."""
 
-    def __init__(self, validator: JobValidator | None = None, identity_matcher: JobIdentityMatcher | None = None):
+    def __init__(
+        self,
+        validator: JobValidator | None = None,
+        identity_matcher: JobIdentityMatcher | None = None,
+        saver: JobDataSaver | None = None,
+    ):
         self.validator = validator or JobValidator()
         self.identity_matcher = identity_matcher or JobIdentityMatcher()
+        self.saver = saver or JobDataSaver()
 
     def ingest_matches(self, candidates: list[dict], source: str, profile: dict | None = None) -> dict:
         """Add new candidates to Matching Jobs (matched_jobs.json),
@@ -92,8 +102,7 @@ class JobIngestionService:
             matched.append(record)
             added_records.append(record)
             counts["added"] += 1
-        if counts["added"]:
-            storage.save_matched(matched)
+        self.saver.append_matches(added_records)
         counts["added_records"] = added_records
         return counts
 
@@ -141,9 +150,7 @@ class JobIngestionService:
 
         record = build_record(candidate)
         if destination == "saved":
-            saved.append(record)
-            storage.save_saved(saved)
+            self.saver.append_saved(record)
         else:
-            applied.append(record)
-            storage.save_applied(applied)
+            self.saver.append_applied(record)
         return {"added": True, "reason": None, "already_tracked_in": None}

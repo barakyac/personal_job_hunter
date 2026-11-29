@@ -164,3 +164,40 @@ def test_ingest_tracked_record_rejects_an_unknown_destination():
 
     with pytest.raises(ValueError):
         service.ingest_tracked_record(_job(), "matched", validator.build_saved_record)
+
+
+# --- delegation to JobDataSaver --------------------------------------------
+
+def test_ingest_matches_delegates_the_write_to_the_injected_saver():
+    calls = []
+
+    class RecordingSaver:
+        def append_matches(self, records):
+            calls.append(list(records))
+            return len(records)
+
+    delegating_service = JobIngestionService(saver=RecordingSaver())
+    counts = delegating_service.ingest_matches([_job()], "src")
+
+    assert counts["added"] == 1
+    assert len(calls) == 1
+    assert calls[0][0]["company"] == "Acme"
+    # The recording saver never actually wrote to storage.
+    assert storage.load_matched() == []
+
+
+def test_ingest_tracked_record_delegates_the_write_to_the_injected_saver():
+    calls = []
+
+    class RecordingSaver:
+        def append_saved(self, record):
+            calls.append(record)
+            return record
+
+    delegating_service = JobIngestionService(saver=RecordingSaver())
+    result = delegating_service.ingest_tracked_record(_job(), "saved", validator.build_saved_record)
+
+    assert result["added"] is True
+    assert len(calls) == 1
+    assert calls[0]["company"] == "Acme"
+    assert storage.load_saved() == []
