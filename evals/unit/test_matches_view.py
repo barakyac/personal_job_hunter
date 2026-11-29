@@ -62,7 +62,7 @@ def test_scanning_gmail_reports_candidates_dropped_for_missing_fields(monkeypatc
     at = at.button(key="match_scan_gmail_btn").click().run()
 
     assert not at.exception
-    assert any("1 missing company/title or link" in i.value for i in at.info)
+    assert any("1 missing a company, or both title and link" in i.value for i in at.info)
 
 
 def test_empty_state_renders():
@@ -456,6 +456,12 @@ def test_score_button_keeps_the_failure_warning_visible_when_another_match_succe
     assert not at.exception
     assert any("model unreachable" in w.value for w in at.warning)
     assert any("Scored 1 of 2 match(es)" in s.value for s in at.success)
+    # Also confirms render() picks up the freshly-written score without a
+    # st.rerun(): if the match list were still working off its pre-score
+    # snapshot, "High" would still show "Not scored" instead of a score
+    # button here ("Fails" stays unscored, so it's the only such button).
+    score_button = next(b for b in at.button if b.key and b.key.startswith("match_score_open_"))
+    assert score_button.label == "9/10"
 
 
 def test_saving_profile_persists_lists():

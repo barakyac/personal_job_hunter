@@ -972,8 +972,9 @@ def test_score_matches_writes_scores_and_reports_errors(monkeypatch):
     monkeypatch.setattr(fit_analysis, "analyze", fake_analyze)
     job_matching.add_candidates([_job(), _job(company="Broken", link="https://b.example")], "src")
 
-    errors = job_matching.score_matches(storage.load_matched())
+    errors, scored = job_matching.score_matches(storage.load_matched())
     assert errors == ["Broken: down"]
+    assert scored == 1
     scores = {r["company"]: r["fit_score"] for r in storage.load_matched()}
     assert scores == {"Acme": 9, "Broken": None}
 
@@ -991,15 +992,35 @@ def test_score_matches_reports_an_error_when_the_record_is_gone_by_write_time(mo
     monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None: {"fit_score": 9, "fit_notes": "ok"})
     storage.save_matched([])  # simulate the record disappearing mid-batch
 
-    errors = job_matching.score_matches([target])
+    errors, scored = job_matching.score_matches([target])
 
     assert len(errors) == 1 and "Acme" in errors[0]
+    assert scored == 0
     assert storage.load_matched() == []
 
 
 def test_score_matches_needs_a_resume():
     job_matching.add_candidates([_job()], "src")
-    assert job_matching.score_matches(storage.load_matched())[0].startswith("Add your resume")
+    errors, scored = job_matching.score_matches(storage.load_matched())
+    assert errors[0].startswith("Add your resume")
+    assert scored == 0
+
+
+def test_score_matches_needs_a_resume_regardless_of_batch_size():
+    # Regression test: score_matches used to return a single error message
+    # for the whole batch when there's no resume, without attempting any
+    # record - but matches_view._score computed its "Scored N of M" count
+    # as len(targets) - len(errors), so a 3-target batch with 1 error would
+    # have misreported "Scored 2 of 3" even though nothing was scored. The
+    # scored count returned here must stay 0 no matter how many targets
+    # were passed in, so callers can't make that arithmetic mistake.
+    job_matching.add_candidates([
+        _job(), _job(company="Globex", link="https://globex.example/jobs/1"),
+        _job(company="Initech", link="https://initech.example/jobs/1"),
+    ], "src")
+    errors, scored = job_matching.score_matches(storage.load_matched())
+    assert len(errors) == 1
+    assert scored == 0
 
 
 # --- gmail source ----------------------------------------------------------

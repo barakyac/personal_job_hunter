@@ -151,15 +151,15 @@ def _save_profile_safely(profile: dict) -> None:
 
 def _report(counts: dict, label: str) -> None:
     bits = []
-    if counts.get("invalid"):
-        bits.append(f"{counts['invalid']} missing company/title or link")
+    if counts["invalid"]:
+        bits.append(f"{counts['invalid']} missing a company, or both title and link")
     if counts["already_tracked"]:
         bits.append(f"{counts['already_tracked']} already tracked")
     if counts["filtered"]:
         bits.append(f"{counts['filtered']} excluded by your keywords")
-    if counts.get("experience_filtered"):
+    if counts["experience_filtered"]:
         bits.append(f"{counts['experience_filtered']} outside your required-experience range")
-    if counts.get("experience_unknown"):
+    if counts["experience_unknown"]:
         bits.append(f"{counts['experience_unknown']} with unclear required experience")
     suffix = f" (skipped {', '.join(bits)})" if bits else ""
     if counts["added"]:
@@ -320,7 +320,7 @@ def _score(targets: list[dict]) -> None:
         progress.progress(n / max(total, 1))
 
     try:
-        errors = job_matching.score_matches(targets, on_progress=on_progress)
+        errors, scored = job_matching.score_matches(targets, on_progress=on_progress)
     except OSError as exc:
         progress.empty()
         status_box.empty()
@@ -330,12 +330,13 @@ def _score(targets: list[dict]) -> None:
     status_box.empty()
     for error in errors:
         st.warning(error)
-    if len(errors) < len(targets):
+    if scored:
         # No st.rerun() here: it would wipe the warnings/success message
-        # just drawn above before the user can see them. render() already
-        # re-reads storage.load_matched() after this runs (see its own
-        # comment), so the scored records show up without one.
-        st.success(f"Scored {len(targets) - len(errors)} of {len(targets)} match(es).")
+        # just drawn above before the user can see them. render() re-reads
+        # storage.load_matched() after _render_header() (which is what
+        # calls _score()) returns, so the scored records show up in the
+        # same run without one.
+        st.success(f"Scored {scored} of {len(targets)} match(es).")
 
 
 def _fit_tier(score) -> str:

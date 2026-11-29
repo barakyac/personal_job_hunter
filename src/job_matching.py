@@ -416,7 +416,7 @@ def add_candidates(candidates: list[dict], source: str, profile: dict | None = N
         storage.save_matched(matched)
         unscored = [r for r in added_records if r.get("fit_score") in (None, "")]
         if unscored:
-            counts["score_errors"] = score_matches(unscored)
+            counts["score_errors"], _ = score_matches(unscored)
     return counts
 
 
@@ -674,14 +674,21 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
     return True
 
 
-def score_matches(records_to_score: list[dict], on_progress=None, model: str = ollama_client.DEFAULT_MODEL) -> list[str]:
+def score_matches(
+    records_to_score: list[dict], on_progress=None, model: str = ollama_client.DEFAULT_MODEL
+) -> tuple[list[str], int]:
     """Fit-score each given match against the resume with the same prompt
     Saved Jobs uses, saving after each one so a failure mid-batch keeps
-    earlier results. Returns error messages."""
+    earlier results. Returns (error messages, count actually scored) -
+    the count is tracked separately from len(records_to_score) - len(errors)
+    because the no-resume case returns a single error for the whole batch
+    without attempting any record, so that arithmetic would otherwise count
+    every unattempted record as scored."""
     resume_text = storage.load_resume()
     if not resume_text.strip():
-        return ["Add your resume on the Profile page first - fit is scored against it."]
+        return ["Add your resume on the Profile page first - fit is scored against it."], 0
     errors = []
+    scored = 0
     for n, target in enumerate(records_to_score):
         if on_progress:
             on_progress(n, len(records_to_score), target)
@@ -696,14 +703,14 @@ def score_matches(records_to_score: list[dict], on_progress=None, model: str = o
             # Removed (dismissed, saved, applied...) by someone/something
             # else between this batch starting and this record's turn - the
             # score was computed but has nowhere to be written. Report it
-            # like any other failure so matches_view's "Scored N of M"
-            # count doesn't count this record as scored when nothing was
-            # actually saved for it.
+            # like any other failure so the scored count doesn't count this
+            # record as scored when nothing was actually saved for it.
             errors.append(f"{target.get('company', '?')}: no longer in Matching Jobs - skipped")
             continue
         records[idx].update(result)
         storage.save_matched(records)
-    return errors
+        scored += 1
+    return errors, scored
 
 
 def gmail_alert_candidates(
