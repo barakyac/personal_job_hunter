@@ -218,7 +218,7 @@ def save_to_saved_jobs(record: dict, force: bool = False) -> bool:
         # Carries over whatever was actually established for this match -
         # never reset to Open, which would silently erase a real Closed/
         # Unknown confirmation the moment it's saved.
-        "posting_status": match.get("posting_status") or storage.POSTING_STATUS_OPEN,
+        "posting_status": match.get("posting_status") or storage.POSTING_STATUS_UNKNOWN,
         "posting_checked_at": match.get("posting_checked_at", ""),
         "date_saved": dt.date.today().isoformat(),
         "notes": source_line,

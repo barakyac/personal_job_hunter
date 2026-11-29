@@ -2355,7 +2355,7 @@ def test_adding_opportunity_already_saved_skips_without_duplicating(monkeypatch)
     assert storage.load_saved() == [
         {"company": "Acme", "title": "Backend Engineer", "link": "", "date_saved": "2026-01-01"}
     ]
-    assert any("Already tracked" in c.value for c in at.caption)
+    assert any("already tracked in Saved Jobs" in c.value for c in at.caption)
     assert not any(b.key == "add_opportunity_opp-1" for b in at.button)
 
 
@@ -2378,7 +2378,7 @@ def test_adding_opportunity_already_applied_skips_without_duplicating(monkeypatc
 
     assert not at.exception
     assert storage.load_saved() == []
-    assert any("Already tracked" in c.value for c in at.caption)
+    assert any("already tracked in Applied Positions" in c.value for c in at.caption)
 
 
 def test_adding_opportunity_for_a_distinct_role_at_an_already_tracked_company_is_added(monkeypatch):

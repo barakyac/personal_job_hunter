@@ -157,11 +157,13 @@ class JobValidator:
         None specifically for a not-yet-scored match."""
         record = {col: "" for col in storage.MATCHED_COLUMNS}
         for col in storage.MATCHED_COLUMNS:
-            if col == "required_years_min":
+            if col == "fit_score":
+                continue
+            if col in storage.NUMERIC_COLUMNS:
                 value = to_number(candidate.get(col))
                 if value is not None:
                     record[col] = value
-            elif col != "fit_score":
+            else:
                 record[col] = to_text(candidate.get(col)).strip()
         record["fit_score"] = to_number(candidate.get("fit_score"))
         record["source"] = record["source"] or source

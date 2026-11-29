@@ -3,6 +3,7 @@ import datetime as dt
 import streamlit as st
 
 from src import fit_analysis, gmail_client, job_extract, mail_analysis, ollama_client, storage
+from src.applications_view import _already_tracked_warning
 from src.job_ingestion_services import JobIngestionService
 
 _ingestion_service = JobIngestionService()
@@ -14,9 +15,11 @@ LAST_SYNC_KEY = "gmail_last_sync"
 ANALYSIS_KEY = "gmail_mail_analysis"
 OPPORTUNITY_ACTIONS_KEY = "gmail_opportunity_actions"
 OPPORTUNITY_UNVERIFIED_KEY = "gmail_opportunity_unverified"
+OPPORTUNITY_TRACKED_IN_KEY = "gmail_opportunity_tracked_in"
 UNLISTED_KEY = "gmail_unlisted_applications"
 UNLISTED_ACTIONS_KEY = "gmail_unlisted_actions"
 UNLISTED_ERRORS_KEY = "gmail_unlisted_errors"
+UNLISTED_TRACKED_IN_KEY = "gmail_unlisted_tracked_in"
 
 
 def _friendly_auth_error(message: str) -> str:
@@ -694,6 +697,8 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
         # posting, the second means it already is.
         action = "invalid" if result["reason"] == "invalid" else "skipped"
         st.session_state.setdefault(OPPORTUNITY_ACTIONS_KEY, {})[msg["id"]] = action
+        if result["already_tracked_in"]:
+            st.session_state.setdefault(OPPORTUNITY_TRACKED_IN_KEY, {})[msg["id"]] = result["already_tracked_in"]
         return fields["company"], False
     st.session_state.setdefault(OPPORTUNITY_ACTIONS_KEY, {})[msg["id"]] = "added"
     if fields.get("unverified"):
@@ -763,7 +768,8 @@ def _render_opportunity(msg: dict) -> None:
             st.caption("Added to Saved Positions.")
         return
     if action == "skipped":
-        st.caption("Already tracked in Saved or Applied Positions - not added again.")
+        tracked_in = st.session_state.get(OPPORTUNITY_TRACKED_IN_KEY, {}).get(msg["id"])
+        st.caption(_already_tracked_warning("This company", {"already_tracked_in": tracked_in}))
         return
     if action == "invalid":
         st.caption("Couldn't identify a company for this posting - not added.")
@@ -793,7 +799,8 @@ def _render_opportunity(msg: dict) -> None:
                 elif st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"]) == "invalid":
                     st.info("Couldn't identify a company for this posting - not added.")
                 else:
-                    st.info(f"{company or 'This company'} is already tracked - not added again.")
+                    tracked_in = st.session_state.get(OPPORTUNITY_TRACKED_IN_KEY, {}).get(msg["id"])
+                    st.info(_already_tracked_warning(company or "This company", {"already_tracked_in": tracked_in}))
                 st.rerun()
     with dismiss_col:
         if st.button("Dismiss", key=f"dismiss_opportunity_{msg['id']}"):
@@ -839,6 +846,7 @@ def _add_unlisted_as_applied(item: dict) -> bool:
         action = "invalid"
     else:
         action = "skipped"
+        st.session_state.setdefault(UNLISTED_TRACKED_IN_KEY, {})[msg["id"]] = result["already_tracked_in"]
     st.session_state.setdefault(UNLISTED_ACTIONS_KEY, {})[msg["id"]] = action
     return result["added"]
 
@@ -860,7 +868,8 @@ def _render_unlisted_application(item: dict) -> None:
         st.caption("Dismissed.")
         return
     if action == "skipped":
-        st.caption(f"{fields['company']} is already tracked - not added again.")
+        tracked_in = st.session_state.get(UNLISTED_TRACKED_IN_KEY, {}).get(msg["id"])
+        st.caption(_already_tracked_warning(fields["company"], {"already_tracked_in": tracked_in}))
         return
     if action == "invalid":
         st.caption("Couldn't identify a company for this application - not added.")
@@ -876,7 +885,8 @@ def _render_unlisted_application(item: dict) -> None:
             elif st.session_state.get(UNLISTED_ACTIONS_KEY, {}).get(msg["id"]) == "invalid":
                 st.info("Couldn't identify a company for this application - not added.")
             else:
-                st.info(f"{fields['company']} is already tracked - not added again.")
+                tracked_in = st.session_state.get(UNLISTED_TRACKED_IN_KEY, {}).get(msg["id"])
+                st.info(_already_tracked_warning(fields["company"], {"already_tracked_in": tracked_in}))
             st.rerun()
     with dismiss_col:
         if st.button("Dismiss", key=f"dismiss_unlisted_{msg['id']}"):
