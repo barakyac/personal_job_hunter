@@ -11,7 +11,7 @@ given.
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from src.job_ingestion_services._text import to_text
+from src.job_ingestion_services._text import norm_text, to_text
 
 # LinkedIn job links come in several shapes for the same posting
 # (/jobs/view/<id>/, /comm/jobs/view/<id>?trackingId=..., ?currentJobId=<id>
@@ -47,17 +47,58 @@ class JobIdentityMatcher:
         host = parts.netloc.lower().removeprefix("www.")
         return urlunsplit((parts.scheme.lower() or "https", host, parts.path.rstrip("/"), query, ""))
 
-    def _norm(self, text) -> str:
-        return re.sub(r"\s+", " ", to_text(text).strip().lower())
-
     def identity_key(self, record: dict) -> tuple[str, str]:
         """A record's (company, title) identity, normalized for
-        comparison. Deliberately never used alone to call two postings
-        the same - company alone is nowhere near specific enough (one
-        company can have many open roles), and even company+title is
+        comparison. Deliberately never used alone by a caller to call two
+        postings the same - company alone is nowhere near specific enough
+        (one company can have many open roles), and even company+title is
         only ever a fallback for when neither record has a real link to
-        compare instead - see find_tracked."""
-        return self._norm(record.get("company", "")), self._norm(record.get("title", ""))
+        compare instead - see find_tracked, or company_or_title_tracked
+        for the one deliberately looser policy this class does expose."""
+        return norm_text(record.get("company", "")), norm_text(record.get("title", ""))
+
+    def company_or_title_tracked(
+        self, company: str, title: str, saved: list[dict], applied: list[dict]
+    ) -> bool:
+        """True if this company+title is already in Saved or Applied
+        Positions (case-insensitive). Deliberately keyed on company+title,
+        not company alone - a company-only check is wrong here: an
+        application-confirmation email is itself proof a specific job was
+        applied to, and a company having some other role Saved or Applied
+        doesn't mean *this* role is tracked (observed live: a company had
+        one role Saved, and a separate application-confirmation email for
+        an unrelated role was silently dropped as "already tracked").
+
+        Falls back to the company-only check when `title` is blank - a
+        referral or confirmation email's subject+snippet doesn't always
+        name a specific role (observed live: a referral naming only the
+        company, cut off before any job title), and with no title to
+        compare, assuming "different role, so untracked" is the wrong
+        direction to guess: it would resurface an already-tracked
+        application as new on every scan rather than, at worst, miss a
+        second real application to that company that happens to also
+        arrive title-less.
+
+        Unlike find_tracked, this never looks at a candidate's link (mail-
+        scan callers screen a message before any link lookup has even run
+        yet) and doesn't skip a company+title match just because the two
+        sides' links conflict - a deliberately looser, scan-time pre-
+        filter, not the write-time authority (see JobIngestionService.
+        ingest_tracked_record, which goes through find_tracked instead and
+        has the final say). Scoped to Saved/Applied only, same as that
+        write-time check, since a posting only sitting in Matching Jobs
+        isn't a reason to treat this email as already tracked."""
+        company_norm, title_norm = self.identity_key({"company": company, "title": title})
+        if not company_norm:
+            return False
+        company_records = [
+            r for records in (saved, applied) for r in records if self.identity_key(r)[0] == company_norm
+        ]
+        if not company_records:
+            return False
+        if not title_norm:
+            return True
+        return any(self.identity_key(r)[1] == title_norm for r in company_records)
 
     def find_tracked(
         self, candidate: dict, matched: list[dict], saved: list[dict], applied: list[dict]
@@ -114,53 +155,33 @@ class JobIdentityMatcher:
                 })
         return rows
 
-    def find_index(self, records: list[dict], record: dict) -> int | None:
-        """Locate `record` within its own list (normally unique) - a
-        plainer company+title fallback than find_corresponding's: still
-        allows a bare company+"" match (an Untitled, link-less record
-        looking itself up after a reload, this method's own common case),
-        which find_corresponding deliberately refuses.
-
-        A full pass over every record for a canonical-link match always
-        runs first, before any company+title fallback is even considered -
-        never interleaved record-by-record with the fallback check, so a
+    def _find(self, records: list[dict], candidate: dict, *, require_identity: bool) -> int | None:
+        """Shared two-pass lookup behind find_index/find_corresponding: a
+        full canonical-link pass over every record always runs first,
+        before any company+title fallback is even considered - never
+        interleaved record-by-record with the fallback check, so a
         record earlier in the list that merely shares a company+title can
-        never shadow a later record that actually carries `record`'s real
-        link. The fallback pass itself still skips a company+title match
-        whose own link conflicts with `record`'s: two distinct records can
-        legitimately share a company+title (a second open role, or the
-        same job saved twice, once with a link and once without), and
-        blindly returning the first one found could silently relocate a
-        reloaded lookup onto the wrong record."""
-        link = self.canonicalize_link(record.get("link", ""))
-        if link:
-            for i, r in enumerate(records):
-                if self.canonicalize_link(r.get("link", "")) == link:
-                    return i
-        identity = self.identity_key(record)
-        for i, r in enumerate(records):
-            r_link = self.canonicalize_link(r.get("link", ""))
-            if link and r_link and r_link != link:
-                continue
-            if self.identity_key(r) == identity:
-                return i
-        return None
+        never shadow a later record that actually carries `candidate`'s
+        real link. The fallback pass itself still skips a company+title
+        match whose own link conflicts with `candidate`'s: two distinct
+        records can legitimately share a company+title (a second open
+        role, or the same job saved twice, once with a link and once
+        without), and blindly returning the first one found could
+        silently relocate a reloaded lookup onto the wrong record.
 
-    def find_corresponding(self, records: list[dict], candidate: dict) -> int | None:
-        """Find the one record in `records` (a *different* list, e.g.
-        Saved Jobs) that corresponds to `candidate` - the same two-pass
-        structure find_index uses (a full canonical-link pass before any
-        company+title fallback, so ordering within `records` can never
-        shadow a real link match), but requires a non-empty company+title
-        for the fallback, unlike find_index, so two records with neither
-        set don't spuriously "match" across two different lists."""
+        `require_identity` is the one behavioral difference between the
+        two public callers: find_corresponding sets it True so two
+        records with neither company nor title set don't spuriously
+        "match" across two different lists; find_index sets it False so a
+        bare company+"" record (an Untitled, link-less record looking
+        itself up after a reload) can still find itself."""
         link = self.canonicalize_link(candidate.get("link", ""))
         if link:
             for i, r in enumerate(records):
                 if self.canonicalize_link(r.get("link", "")) == link:
                     return i
         identity = self.identity_key(candidate)
-        if not all(identity):
+        if require_identity and not all(identity):
             return None
         for i, r in enumerate(records):
             r_link = self.canonicalize_link(r.get("link", ""))
@@ -169,3 +190,21 @@ class JobIdentityMatcher:
             if self.identity_key(r) == identity:
                 return i
         return None
+
+    def find_index(self, records: list[dict], record: dict) -> int | None:
+        """Locate `record` within its own list (normally unique) - a
+        plainer company+title fallback than find_corresponding's: still
+        allows a bare company+"" match (an Untitled, link-less record
+        looking itself up after a reload, this method's own common case),
+        which find_corresponding deliberately refuses. See _find for the
+        shared two-pass lookup both methods use."""
+        return self._find(records, record, require_identity=False)
+
+    def find_corresponding(self, records: list[dict], candidate: dict) -> int | None:
+        """Find the one record in `records` (a *different* list, e.g.
+        Saved Jobs) that corresponds to `candidate` - the same two-pass
+        lookup find_index uses (see _find), but requires a non-empty
+        company+title for the fallback, unlike find_index, so two
+        records with neither set don't spuriously "match" across two
+        different lists."""
+        return self._find(records, candidate, require_identity=True)

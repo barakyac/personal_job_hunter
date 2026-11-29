@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> dict:
         f"Added {counts['added']} to Matching Jobs; skipped {counts['already_tracked']} already tracked, "
         f"{counts['filtered']} excluded by profile keywords, {counts['experience_filtered']} outside the "
         f"required-experience range, {counts['experience_unknown']} with unclear required experience, "
-        f"{counts['invalid']} missing company/link."
+        f"{counts['invalid']} missing or malformed company/title/link."
     )
     for error in counts.get("score_errors", []):
         print(f"Scoring failed: {error}")

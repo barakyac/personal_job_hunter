@@ -2334,6 +2334,63 @@ def test_add_unlisted_as_applied_reports_a_missing_company_distinctly_from_alrea
     assert mail_view.st.session_state[mail_view.UNLISTED_ACTIONS_KEY]["app-9"] == "invalid"
 
 
+def test_unlisted_application_already_tracked_in_saved_points_to_mark_applied(monkeypatch):
+    # Regression guard, rendered end-to-end: the per-item "skipped"
+    # caption used to say only "{company} is already tracked - not added
+    # again", discarding which bucket it was tracked in and never
+    # pointing the user at "Mark applied" on the Saved Jobs row - the same
+    # gap already closed on the opportunities/Saved-Jobs side (see
+    # _already_tracked_warning). A second, still-pending message (Globex)
+    # keeps pending_unlisted non-empty so the skipped item's own caption
+    # still renders, rather than the whole section collapsing to "All
+    # clear" before this caption can be checked.
+    _connect_for_unlisted_scan(monkeypatch)
+
+    def fake_search(query, service=None, max_results=5):
+        if "thank you for applying" in query:
+            return [
+                {
+                    "id": "app-1", "thread_id": "t1", "subject": "Thank you for applying to Acme",
+                    "sender": "careers@acme.example", "date": "Mon, 1 Jan 2026",
+                    "snippet": "We received your application.", "looks_like_rejection": False,
+                },
+                {
+                    "id": "app-2", "thread_id": "t2", "subject": "Thank you for applying to Globex",
+                    "sender": "careers@globex.example", "date": "Tue, 2 Jan 2026",
+                    "snippet": "We received your application.", "looks_like_rejection": False,
+                },
+            ]
+        return []
+
+    monkeypatch.setattr(gmail_client, "search_messages", fake_search)
+
+    def fake_extract(description, model=job_extract.DEFAULT_MODEL):
+        if "Acme" in description:
+            return {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""}
+        return {"company": "Globex", "title": "Backend Engineer", "location": "", "salary": ""}
+
+    monkeypatch.setattr(job_extract, "extract_fields", fake_extract)
+    monkeypatch.setattr(gmail_client, "get_message_link", lambda msg_id, service=None, company="", title="": "")
+    monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "")
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="scan_unlisted_btn").click().run()
+    assert any(b.key == "add_unlisted_app-1" for b in at.button)
+    assert any(b.key == "add_unlisted_app-2" for b in at.button)
+
+    # Tracked in Saved Jobs (not Applied) between the scan and the click.
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": ""}])
+    at = at.button(key="add_unlisted_app-1").click().run()
+
+    assert not at.exception
+    assert storage.load_applied() == []
+    assert any(
+        "already tracked in Saved Jobs" in c.value and "Mark applied" in c.value for c in at.caption
+    )
+    # The other, still-untracked message stays actionable.
+    assert any(b.key == "add_unlisted_app-2" for b in at.button)
+
+
 def test_adding_opportunity_already_saved_skips_without_duplicating(monkeypatch):
     # Same company AND same title, with no link on either side - a genuine
     # duplicate under JobIdentityMatcher's company+title fallback.

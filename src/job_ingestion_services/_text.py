@@ -1,6 +1,7 @@
 """Internal helper shared by JobValidator and JobIdentityMatcher - not
 part of this package's public API (see __init__.py for that).
 """
+import re
 
 
 def to_text(value: object) -> str:
@@ -26,3 +27,16 @@ def to_number(value: object) -> int | float | None:
     becomes None the same way a malformed text field becomes "", rather
     than being stored verbatim for some later consumer to choke on."""
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def norm_text(value: object) -> str:
+    """A comparison-ready form of a text field - lowercased, surrounding
+    whitespace stripped, and internal runs of whitespace (including
+    newlines) collapsed to a single space, so two values that only differ
+    in incidental formatting still compare equal. Shared by JobValidator's
+    exclude-keyword matching and JobIdentityMatcher's identity_key - both
+    need the same normalization for a candidate to compare consistently
+    against profile/record text written by hand. Built on to_text(), so a
+    malformed value (not a string) normalizes to "" the same way it does
+    everywhere else in this package."""
+    return re.sub(r"\s+", " ", to_text(value).strip().lower())

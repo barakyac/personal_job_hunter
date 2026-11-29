@@ -550,42 +550,17 @@ def _render_message(msg: dict) -> None:
 
 
 def _application_already_tracked(company: str, title: str) -> bool:
-    """True if this company+title is already in Saved or Applied Positions
-    (case-insensitive). Deliberately keyed on company+title, not company
-    alone - a company-only check is wrong here: an application-confirmation
-    email is itself proof a specific job was applied to, and a company
-    having some other role Saved or Applied doesn't mean *this* role is
-    tracked (observed live: a company had one role Saved, and a separate
-    application-confirmation email for an unrelated role was silently
-    dropped as "already tracked").
-
-    Falls back to the company-only check when `title` is blank - a
-    referral or confirmation email's subject+snippet doesn't always name a
-    specific role (observed live: a referral naming only the company, cut
-    off before any job title), and with no title to compare, assuming
-    "different role, so untracked" is the wrong direction to guess: it
-    would resurface an already-tracked application as new on every scan
-    rather than, at worst, miss a second real application to that company
-    that happens to also arrive title-less.
-
-    Normalizes company/title the same way JobIdentityMatcher.identity_key
-    does (whitespace-collapsed, not just strip+lower), so this scan-time
-    pre-filter and ingest_tracked_record's own write-time check agree on
-    what counts as "the same" company/title - deliberately scoped to
-    Saved/Applied only, same as that write-time check, since a posting
-    only sitting in Matching Jobs isn't a reason to hide this email; see
-    JobIngestionService.ingest_tracked_record's own docstring for why."""
-    identity_key = _ingestion_service.identity_matcher.identity_key
-    company_norm, title_norm = identity_key({"company": company, "title": title})
-    if not company_norm:
-        return False
-    tracked = (storage.load_saved(), storage.load_applied())
-    company_records = [r for records in tracked for r in records if identity_key(r)[0] == company_norm]
-    if not company_records:
-        return False
-    if not title_norm:
-        return True
-    return any(identity_key(r)[1] == title_norm for r in company_records)
+    """Scan-time pre-filter for _scan_unlisted_applications - whether this
+    company+title already looks tracked in Saved or Applied Positions, so
+    a message already covered doesn't even reach classification display.
+    The actual policy (company+title, falling back to company-only when
+    title is blank) lives on JobIdentityMatcher.company_or_title_tracked,
+    not here - see that method's docstring for the full rationale and for
+    why it's a deliberately looser pre-filter than the write-time check
+    ingest_tracked_record runs via find_tracked."""
+    return _ingestion_service.identity_matcher.company_or_title_tracked(
+        company, title, storage.load_saved(), storage.load_applied()
+    )
 
 
 def _fetch_description(link: str) -> str:
@@ -662,7 +637,18 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     JobIdentityMatcher is not yet the sole identity check in this file.
     Callers tell the two apart via the session-state action this
     method records ("skipped" vs "invalid"), not via `company`, which is
-    returned either way."""
+    returned either way.
+
+    Runs find_tracked a second, earlier time - right after the (cheap)
+    link lookup, before the HTTP description fetch and the second Ollama
+    refinement call - so an already-tracked job alert is recognized and
+    skipped without paying for either: refinement only ever fills in a
+    blank field from the posting page (see _refine_fields_from_description)
+    and never changes the link this early check already has, so a
+    duplicate caught here can't un-become one once refined. The later call
+    through ingest_tracked_record, on the refined candidate, is still the
+    one authoritative check - this is purely a cost short-circuit for the
+    common already-tracked case, not a replacement for it."""
     fields = job_extract.extract_opportunity_fields(msg["subject"], msg["snippet"])
     company = fields["company"]
 
@@ -673,6 +659,15 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
         link = gmail_client.get_message_link(msg["id"], company=company, title=fields["title"])
     except Exception:
         link = ""
+
+    where = _ingestion_service.identity_matcher.find_tracked(
+        {"company": company, "title": fields["title"], "link": link},
+        [], storage.load_saved(), storage.load_applied(),
+    )
+    if where:
+        st.session_state.setdefault(OPPORTUNITY_ACTIONS_KEY, {})[msg["id"]] = "skipped"
+        st.session_state.setdefault(OPPORTUNITY_TRACKED_IN_KEY, {})[msg["id"]] = where
+        return company, False
 
     description = _fetch_description(link)
     if description:

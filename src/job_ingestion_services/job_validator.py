@@ -16,7 +16,7 @@ import datetime as dt
 import re
 
 from src import storage
-from src.job_ingestion_services._text import to_number, to_text
+from src.job_ingestion_services._text import norm_text, to_number, to_text
 
 # A years-of-experience mention anywhere in the same clause as one of these
 # words is a preference, not a requirement - "3+ years preferred" must never
@@ -185,14 +185,11 @@ class JobValidator:
         engineers as a Senior member of the team") - matching against the
         whole text excluded otherwise-good, in-range candidates on
         exactly this kind of false positive."""
-        excludes = [self._norm(k) for k in profile.get("exclude_keywords", []) if self._norm(k)]
+        excludes = [norm_text(k) for k in profile.get("exclude_keywords", []) if norm_text(k)]
         if not excludes:
             return True
-        haystack = self._norm(candidate.get("title", ""))
+        haystack = norm_text(candidate.get("title", ""))
         return not any(k in haystack for k in excludes)
-
-    def _norm(self, text) -> str:
-        return re.sub(r"\s+", " ", to_text(text).strip().lower())
 
     def _clause_spans(self, sentence: str) -> list[tuple[int, int]]:
         """The comma- or newline-separated clauses of one sentence, as

@@ -62,7 +62,7 @@ def test_scanning_gmail_reports_candidates_dropped_for_missing_fields(monkeypatc
     at = at.button(key="match_scan_gmail_btn").click().run()
 
     assert not at.exception
-    assert any("1 missing a company, or both title and link" in i.value for i in at.info)
+    assert any("1 missing or malformed company/title/link" in i.value for i in at.info)
 
 
 def test_empty_state_renders():

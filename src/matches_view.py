@@ -152,7 +152,7 @@ def _save_profile_safely(profile: dict) -> None:
 def _report(counts: dict, label: str) -> None:
     bits = []
     if counts["invalid"]:
-        bits.append(f"{counts['invalid']} missing a company, or both title and link")
+        bits.append(f"{counts['invalid']} missing or malformed company/title/link")
     if counts["already_tracked"]:
         bits.append(f"{counts['already_tracked']} already tracked")
     if counts["filtered"]:
