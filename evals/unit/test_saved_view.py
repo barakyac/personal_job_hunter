@@ -673,6 +673,46 @@ def test_calculate_fit_persists_each_position_before_scoring_the_next(monkeypatc
     assert seen_acme_score_before_globex == [7]
 
 
+def test_calculate_fit_does_not_resurrect_a_position_removed_mid_batch(monkeypatch):
+    # Regression guard: _run_bulk_fit_analysis used to index into the
+    # records list/snapshot it loaded before the (possibly long,
+    # Ollama-bound) batch started, and reported its final count as
+    # len(targets) - len(errors) instead of an explicit counter - the same
+    # silent-miscount shape job_matching.score_matches was already fixed
+    # to avoid. If a target is removed (e.g. moved to Applied) by another
+    # session between the batch starting and that record's turn, this
+    # must neither resurrect it nor count it as scored.
+    from src import fit_analysis
+
+    storage.save_resume("My resume")
+    storage.save_saved(
+        [
+            {"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"},
+            {"company": "Globex", "title": "Frontend", "link": "", "date_saved": "2026-01-02"},
+        ]
+    )
+
+    def fake_analyze(resume_text, job, model=None):
+        if job["company"] == "Globex":
+            # Simulate another session removing this exact position while
+            # this (slow) analysis was in flight.
+            remaining = [r for r in storage.load_saved() if r["company"] != "Globex"]
+            storage.save_saved(remaining)
+        return {"fit_score": 8, "fit_notes": "Strong match."}
+
+    monkeypatch.setattr(fit_analysis, "analyze", fake_analyze)
+
+    at = AppTest.from_function(_render_saved).run()
+    at = at.button(key="calc_fit_saved_btn").click().run()
+
+    assert not at.exception
+    saved = storage.load_saved()
+    # Not resurrected, and not left with a second (duplicate) Globex
+    # record either - the removal mid-batch is respected.
+    assert [r["company"] for r in saved] == ["Acme"]
+    assert saved[0]["fit_score"] == 8
+
+
 def test_analyze_fit_row_button_scores_a_single_position(monkeypatch):
     from src import fit_analysis
 

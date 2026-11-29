@@ -101,13 +101,19 @@ def test_build_saved_record_keeps_caller_supplied_fields():
     record = validator.build_saved_record({
         "company": "Acme", "title": "Engineer", "link": "https://acme.example/1",
         "location": "Remote", "salary": "100k", "notes": "Referral", "description": "Full text",
-        "date_saved": "2026-01-02",
+        "date_saved": "2026-01-02", "posting_checked_at": "2026-01-01",
     })
     assert record == {
         "company": "Acme", "title": "Engineer", "link": "https://acme.example/1",
         "location": "Remote", "salary": "100k", "posting_status": storage.POSTING_STATUS_UNKNOWN,
+        "posting_checked_at": "2026-01-01",
         "date_saved": "2026-01-02", "notes": "Referral", "description": "Full text",
     }
+
+
+def test_build_saved_record_defaults_posting_checked_at_to_empty():
+    record = validator.build_saved_record({"company": "Acme"})
+    assert record["posting_checked_at"] == ""
 
 
 # --- malformed input is "invalid", never a crash ---------------------------

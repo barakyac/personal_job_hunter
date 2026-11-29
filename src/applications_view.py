@@ -50,6 +50,8 @@ def _add_application_dialog() -> None:
         if result["added"]:
             st.success(f"Added {company.strip()}.")
             st.rerun()
+        elif result["reason"] == "invalid":
+            st.error("Company is required.")
         else:
             bucket = _ALREADY_TRACKED_BUCKETS.get(result["already_tracked_in"], "already tracked")
             st.warning(f"{company.strip()} is already tracked in {bucket} - not added again.")

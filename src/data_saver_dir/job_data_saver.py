@@ -21,14 +21,20 @@ from src import storage
 class JobDataSaver:
     """Stateless - a plain instance is all a caller needs. Each append_*
     method loads its destination's current records immediately before
-    appending (never a caller-supplied collection, so a stale read elsewhere
-    can't silently clobber a concurrent write), then persists the combined
-    list through storage.py's existing save function - same file path,
-    JSON shape, and rolling backup it's always had.
+    appending (never a caller-supplied collection, so this write never loses
+    a record that already existed on disk at write time), then persists the
+    combined list through storage.py's existing save function - same file
+    path, JSON shape, and rolling backup it's always had. This only
+    protects the append itself: a duplicate check made earlier, against a
+    snapshot loaded before this call, can still go stale if something else
+    writes to the same file in between - see JobIngestionService.
+    ingest_matches's own load-once-per-batch note.
 
-    An append that writes nothing (an empty matches batch) performs no
-    load-then-save at all, so calling an append_* method with nothing to
-    add is always a safe no-op. A write failure (e.g. a disk error inside
+    append_matches with an empty batch performs no load-then-save at all,
+    so calling it with nothing to add is always a safe no-op - append_saved/
+    append_applied have no equivalent empty-input case, since each always
+    takes one already-decided record its caller has committed to adding,
+    and always writes it. A write failure (e.g. a disk error inside
     storage.py) propagates as whatever exception storage.py raises -
     never swallowed into a false success."""
 

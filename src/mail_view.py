@@ -16,6 +16,7 @@ OPPORTUNITY_ACTIONS_KEY = "gmail_opportunity_actions"
 OPPORTUNITY_UNVERIFIED_KEY = "gmail_opportunity_unverified"
 UNLISTED_KEY = "gmail_unlisted_applications"
 UNLISTED_ACTIONS_KEY = "gmail_unlisted_actions"
+UNLISTED_ERRORS_KEY = "gmail_unlisted_errors"
 
 
 def _friendly_auth_error(message: str) -> str:
@@ -176,7 +177,7 @@ def _confirm_disconnect_dialog() -> None:
     with confirm_col:
         if st.button("Disconnect", key="confirm_disconnect_gmail_btn", type="primary"):
             _disconnect_gmail()
-            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY):
+            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY, UNLISTED_ERRORS_KEY):
                 st.session_state.pop(key, None)
             st.rerun()
     with cancel_col:
@@ -198,7 +199,7 @@ def _confirm_reset_dialog() -> None:
     with confirm_col:
         if st.button("Reset", key="confirm_reset_gmail_btn", type="primary"):
             _reset_gmail_setup()
-            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY):
+            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY, UNLISTED_ERRORS_KEY):
                 st.session_state.pop(key, None)
             st.rerun()
     with cancel_col:
@@ -290,7 +291,13 @@ def _scan_unlisted_applications() -> None:
     The Gmail query itself doesn't exclude already-tracked companies (see
     gmail_client.build_unlisted_applications_query) - company+title
     matching against what's already tracked only happens below, once
-    extraction knows the title too."""
+    extraction knows the title too.
+
+    A classification failure for one message (Ollama down, timed out) is
+    reported via UNLISTED_ERRORS_KEY, not folded into the same empty
+    "company" a genuine non-match produces - the two used to be
+    indistinguishable, which made a failed scan look identical to
+    "nothing found here" with no indication anything went wrong."""
     with st.spinner("Scanning Gmail for applications not tracked here..."):
         try:
             service = gmail_client.get_service()
@@ -312,6 +319,7 @@ def _scan_unlisted_applications() -> None:
             return
 
     classified = []
+    errors = []
     if messages:
         progress = st.progress(0.0)
         status_box = st.empty()
@@ -319,8 +327,17 @@ def _scan_unlisted_applications() -> None:
             status_box.text(f"Classifying: {msg['subject']}...")
             try:
                 fields = job_extract.extract_fields(f"{msg['subject']}\n{msg['snippet']}")
-            except ollama_client.OllamaError:
-                fields = {"company": "", "title": "", "location": "", "salary": ""}
+            except ollama_client.OllamaError as exc:
+                # A real classification failure (Ollama down, timed out) is
+                # not the same as the model correctly finding no company in
+                # this message - both used to collapse into the same empty
+                # "company" and vanish from the results with no trace, which
+                # made a failed scan look identical to "nothing found" (the
+                # same silent-miscount shape this project has already fixed
+                # elsewhere - see job_matching.gmail_alert_candidates).
+                errors.append(f"{msg['subject']}: {exc}")
+                progress.progress((n + 1) / len(messages))
+                continue
             if fields.get("company") and not _application_already_tracked(fields["company"], fields.get("title", "")):
                 classified.append({"msg": msg, "fields": fields})
             progress.progress((n + 1) / len(messages))
@@ -328,6 +345,7 @@ def _scan_unlisted_applications() -> None:
         status_box.empty()
 
     st.session_state[UNLISTED_KEY] = classified
+    st.session_state[UNLISTED_ERRORS_KEY] = errors
     st.session_state[LAST_SYNC_KEY] = _now_label()
 
 
@@ -538,18 +556,26 @@ def _application_already_tracked(company: str, title: str) -> bool:
     "different role, so untracked" is the wrong direction to guess: it
     would resurface an already-tracked application as new on every scan
     rather than, at worst, miss a second real application to that company
-    that happens to also arrive title-less."""
-    company = (company or "").strip().lower()
-    title = (title or "").strip().lower()
-    if not company:
+    that happens to also arrive title-less.
+
+    Normalizes company/title the same way JobIdentityMatcher.identity_key
+    does (whitespace-collapsed, not just strip+lower), so this scan-time
+    pre-filter and ingest_tracked_record's own write-time check agree on
+    what counts as "the same" company/title - deliberately scoped to
+    Saved/Applied only, same as that write-time check, since a posting
+    only sitting in Matching Jobs isn't a reason to hide this email; see
+    JobIngestionService.ingest_tracked_record's own docstring for why."""
+    identity_key = _ingestion_service.identity_matcher.identity_key
+    company_norm, title_norm = identity_key({"company": company, "title": title})
+    if not company_norm:
         return False
     tracked = (storage.load_saved(), storage.load_applied())
-    company_records = [r for records in tracked for r in records if (r.get("company") or "").strip().lower() == company]
+    company_records = [r for records in tracked for r in records if identity_key(r)[0] == company_norm]
     if not company_records:
         return False
-    if not title:
+    if not title_norm:
         return True
-    return any((r.get("title") or "").strip().lower() == title for r in company_records)
+    return any(identity_key(r)[1] == title_norm for r in company_records)
 
 
 def _fetch_description(link: str) -> str:
@@ -698,8 +724,8 @@ def _add_all_opportunities(opportunities: list[dict]) -> None:
     if added_count:
         st.success(f"Added {added_count} of {len(pending)} job alert(s) to Saved Positions.")
     if skipped_count:
-        plural = "y" if skipped_count == 1 else "ies"
-        st.info(f"Skipped {skipped_count} already-tracked compan{plural}.")
+        plural = "" if skipped_count == 1 else "s"
+        st.info(f"Skipped {skipped_count} already-tracked job alert{plural}.")
     if invalid_count:
         plural = "" if invalid_count == 1 else "s"
         st.info(f"Couldn't identify a company for {invalid_count} job alert{plural} - not added.")
@@ -906,6 +932,8 @@ def render() -> None:
         st.info(f"{len(opportunities)} new job-alert email(s) found below.")
 
     unlisted = st.session_state.get(UNLISTED_KEY)
+    for error in st.session_state.get(UNLISTED_ERRORS_KEY, []):
+        st.warning(error)
     if isinstance(unlisted, Exception):
         st.error(str(unlisted))
     elif isinstance(unlisted, list):

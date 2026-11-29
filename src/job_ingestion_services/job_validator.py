@@ -135,8 +135,9 @@ class JobValidator:
         explicit confirmation the candidate itself carries - the skill
         (or any other caller that actually checked) sets posting_status/
         posting_checked_at directly on the candidate dict it hands in,
-        and that explicit value is copied straight through by the loop
-        above. Anything else defaults to Unknown, regardless of source."""
+        and that explicit value is copied straight through by the
+        MATCHED_COLUMNS loop below. Anything else defaults to Unknown,
+        regardless of source."""
         record = {col: "" for col in storage.MATCHED_COLUMNS}
         for col in storage.MATCHED_COLUMNS:
             value = candidate.get(col)
@@ -345,6 +346,7 @@ class JobValidator:
             "location": to_text(candidate.get("location")).strip(),
             "salary": to_text(candidate.get("salary")).strip(),
             "posting_status": candidate.get("posting_status") or storage.POSTING_STATUS_UNKNOWN,
+            "posting_checked_at": candidate.get("posting_checked_at") or "",
             "date_saved": candidate.get("date_saved") or today,
             "notes": candidate.get("notes") or "",
             "description": candidate.get("description") or "",

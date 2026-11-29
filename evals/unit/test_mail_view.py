@@ -1510,6 +1510,44 @@ def test_save_all_continues_past_a_failure_and_reports_it(monkeypatch):
     assert any(b.key == "add_opportunity_opp-1" for b in at.button)
 
 
+def test_save_all_reports_an_invalid_entry_separately_from_a_normal_add(monkeypatch):
+    # Regression guard for the batch ("Save All") path: an invalid (no
+    # usable company) opportunity mixed into the same batch as a normal
+    # one must still be counted and reported as "invalid", not silently
+    # folded into skipped_count or dropped from the summary entirely - the
+    # single-opportunity path already got this fix (see
+    # test_opportunity_with_no_extractable_company_is_reported_distinctly_
+    # from_already_tracked); this is the same bug's batch-mode shape.
+    _connect_with_two_opportunities(monkeypatch)
+
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: (
+            {"company": "", "title": "Backend Engineer", "location": "", "salary": ""}
+            if "Acme" in subject
+            else {"company": "Globex", "title": "Engineer", "location": "", "salary": ""}
+        ),
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="add_all_opportunities_btn").click().run()
+
+    assert not at.exception
+    saved = storage.load_saved()
+    assert [r["company"] for r in saved] == ["Globex"]
+    # The trailing st.rerun() in _add_all_opportunities wipes the transient
+    # summary messages before this snapshot (same as every other test of
+    # this flow) - the persisted per-item action/caption is what survives,
+    # same mechanism test_opportunity_with_no_extractable_company_is_
+    # reported_distinctly_from_already_tracked checks for the single-add
+    # path.
+    captions = [c.value for c in at.caption]
+    assert any("Couldn't identify a company for this posting - not added" in c for c in captions)
+    assert any("Added to Saved Positions" in c for c in captions)
+    assert not any("already tracked" in c.lower() for c in captions)
+
+
 def test_manual_status_control_shows_current_status_and_disables_update_until_changed(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
@@ -1620,6 +1658,50 @@ def test_find_untracked_applications_classifies_and_shows_add_dismiss(monkeypatc
     assert any("Acme" in c.value for c in at.caption)
     # Nothing written until the user approves.
     assert storage.load_applied() == []
+
+
+def test_find_untracked_applications_reports_a_classification_failure_distinctly(monkeypatch):
+    # Regression guard: an Ollama failure classifying one message used to
+    # produce the exact same empty "company" a genuine non-match does, so
+    # the message silently vanished from the results with no trace - a
+    # scan where Ollama was entirely unreachable looked identical to "no
+    # untracked applications found". The failure must be surfaced, and a
+    # second, successfully classified message in the same scan must still
+    # come through.
+    _connect_for_unlisted_scan(monkeypatch)
+
+    def fake_search(query, service=None, max_results=5):
+        if "thank you for applying" in query:
+            return [
+                {
+                    "id": "app-1", "thread_id": "t1", "subject": "Thank you for applying to Acme",
+                    "sender": "careers@acme.example", "date": "Mon, 1 Jan 2026",
+                    "snippet": "We received your application.", "looks_like_rejection": False,
+                },
+                {
+                    "id": "app-2", "thread_id": "t2", "subject": "Thank you for applying to Globex",
+                    "sender": "careers@globex.example", "date": "Tue, 2 Jan 2026",
+                    "snippet": "We received your application.", "looks_like_rejection": False,
+                },
+            ]
+        return []
+
+    monkeypatch.setattr(gmail_client, "search_messages", fake_search)
+
+    def flaky_extract(description, model=job_extract.DEFAULT_MODEL):
+        if "Acme" in description:
+            raise ollama_client.OllamaError("Could not reach Ollama")
+        return {"company": "Globex", "title": "Backend Engineer", "location": "", "salary": ""}
+
+    monkeypatch.setattr(job_extract, "extract_fields", flaky_extract)
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert any("Could not reach Ollama" in w.value for w in at.warning)
+    assert any("Untracked applications (1)" in s.value for s in at.subheader)
+    assert any(b.key == "add_unlisted_app-2" for b in at.button)
+    assert not any(b.key == "add_unlisted_app-1" for b in at.button)
 
 
 def test_adding_untracked_application_creates_applied_record(monkeypatch):
@@ -1978,6 +2060,67 @@ def test_add_opportunity_as_saved_skips_the_same_posting_already_saved(monkeypat
     assert storage.load_saved() == [
         {"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}
     ]
+
+
+def test_add_opportunity_as_saved_is_not_blocked_by_a_matching_jobs_only_hit(monkeypatch):
+    # Regression guard for a real bug: a job-alert email whose posting is
+    # already sitting in Matching Jobs (very likely, since that's often
+    # how the posting was first surfaced) must still be addable to Saved
+    # Positions - Matching Jobs is a staging list of undecided candidates,
+    # not a destination, so it must never be treated as "already tracked"
+    # here (see JobIngestionService.ingest_tracked_record's own docstring).
+    from src import mail_view
+
+    storage.save_matched([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+            "company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""
+        },
+    )
+    monkeypatch.setattr(
+        gmail_client, "get_message_link", lambda msg_id, service=None, company="", title="": "https://acme.example/jobs/1"
+    )
+    monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "")
+
+    msg = {"id": "opp-1", "subject": "Backend Engineer at Acme", "snippet": "New job alert"}
+    company, added = mail_view._add_opportunity_as_saved(msg)
+
+    assert added is True
+    assert company == "Acme"
+    saved = storage.load_saved()
+    assert len(saved) == 1
+    assert saved[0]["company"] == "Acme"
+    # The Matching Jobs copy is left as-is - matches_view.py's own
+    # tracked_elsewhere()/mark_status_from_reality() reconciles it.
+    assert len(storage.load_matched()) == 1
+
+
+def test_add_unlisted_as_applied_is_not_blocked_by_a_matching_jobs_only_hit(monkeypatch):
+    # Same bug, Applied Positions side: a real application-confirmation
+    # email for a job already sitting in Matching Jobs must still be
+    # recorded as Applied, not silently refused with no way to recover it.
+    from src import mail_view
+
+    storage.save_matched([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    monkeypatch.setattr(
+        gmail_client, "get_message_link", lambda msg_id, service=None, company="", title="": "https://acme.example/jobs/1"
+    )
+    monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "")
+
+    item = {
+        "msg": {"id": "app-1", "subject": "Thank you for applying to Acme"},
+        "fields": {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""},
+    }
+    added = mail_view._add_unlisted_as_applied(item)
+
+    assert added is True
+    applied = storage.load_applied()
+    assert len(applied) == 1
+    assert applied[0]["company"] == "Acme"
+    assert applied[0]["status"] == "Applied"
+    assert len(storage.load_matched()) == 1
 
 
 def test_add_unlisted_as_applied_has_a_dedup_safety_net_below_the_pre_check(monkeypatch):

@@ -129,22 +129,33 @@ class JobIngestionService:
         business rule (see ingest_matches), and a manual addition must not
         inherit them.
 
-        Returns {"added": bool, "reason": "invalid"|"already_tracked"|
-        None, "already_tracked_in": "matched"|"saved"|"applied"|None}.
-        Every existing record in the destination file is preserved
-        unchanged - this only ever appends; nothing here moves or removes
-        a record from any collection, including the one a duplicate was
-        found in."""
+        The duplicate check only ever looks at Saved Jobs and Applied
+        Positions, never Matching Jobs - Matching Jobs is a staging list of
+        candidates still awaiting a decision, not a destination itself, so
+        a posting already sitting there is not "already tracked" for this
+        method's purposes: refusing the add here would silently drop a real
+        Saved/Applied addition (e.g. a Gmail application-confirmation email
+        for a job the app had also surfaced as a match) with no way for the
+        caller to recover it. The stale Matching Jobs copy is left as-is -
+        see matches_view.py's tracked_elsewhere()/mark_status_from_reality(),
+        which already detects and reconciles a match that's been tracked
+        elsewhere by the time the user next looks at it, regardless of how
+        that happened.
+
+        Returns {"added": bool, "reason": "invalid"|"already_tracked"|None,
+        "already_tracked_in": "saved"|"applied"|None}. Every existing
+        record in the destination file is preserved unchanged - this only
+        ever appends; nothing here moves or removes a record from any
+        collection, including the one a duplicate was found in."""
         if destination not in ("saved", "applied"):
             raise ValueError(f"Unknown destination: {destination!r}")
         if self.validator.validate_destination_candidate(candidate):
             return {"added": False, "reason": "invalid", "already_tracked_in": None}
 
-        saved = storage.load_saved()
-        applied = storage.load_applied()
         if not force:
-            matched = storage.load_matched()
-            where = self.identity_matcher.find_tracked(candidate, matched, saved, applied)
+            saved = storage.load_saved()
+            applied = storage.load_applied()
+            where = self.identity_matcher.find_tracked(candidate, [], saved, applied)
             if where:
                 return {"added": False, "reason": "already_tracked", "already_tracked_in": where}
 

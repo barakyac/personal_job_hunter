@@ -103,14 +103,24 @@ def test_ingest_tracked_record_skips_when_already_tracked_in_a_different_destina
     assert storage.load_saved() == []
 
 
-def test_ingest_tracked_record_skips_when_already_tracked_in_matching_jobs():
+def test_ingest_tracked_record_does_not_skip_for_a_matching_jobs_only_hit():
+    # Matching Jobs is a staging list of still-undecided candidates, not a
+    # destination - a posting only sitting there is not "already tracked"
+    # for Saved/Applied purposes, so this must add rather than refuse (a
+    # real bug: a Gmail application-confirmation email for a job also
+    # surfaced as a match used to be silently refused here, losing the
+    # user's actual application with no way to record it). The stale
+    # Matching Jobs copy is left alone - matches_view.py's own
+    # tracked_elsewhere()/mark_status_from_reality() already detects and
+    # reconciles that once the user next looks at it.
     storage.save_matched([_job()])
 
     result = service.ingest_tracked_record(_job(), "saved", validator.build_saved_record)
 
-    assert result["added"] is False
-    assert result["already_tracked_in"] == "matched"
-    assert storage.load_saved() == []
+    assert result["added"] is True
+    assert result["already_tracked_in"] is None
+    assert len(storage.load_saved()) == 1
+    assert len(storage.load_matched()) == 1
 
 
 def test_ingest_tracked_record_allows_a_distinct_posting_at_the_same_company():

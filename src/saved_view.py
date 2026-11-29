@@ -420,6 +420,8 @@ def _run_bulk_fit_analysis() -> None:
     progress = st.progress(0.0)
     status_box = st.empty()
     errors = []
+    scored = 0
+    find_index = _ingestion_service.identity_matcher.find_index
 
     for n, i in enumerate(targets):
         job = records[i]
@@ -428,18 +430,31 @@ def _run_bulk_fit_analysis() -> None:
             result = fit_analysis.analyze(resume_text, job)
         except ollama_client.OllamaError as exc:
             errors.append(f"{job.get('company', '?')}: {exc}")
-        else:
-            # Each position is scored and saved on its own, one at a time -
-            # not all held back for a single save at the end, so progress
-            # survives an interruption and earlier results are visible
-            # right away.
-            records[i].update(result)
-            storage.save_saved(records)
+            progress.progress((n + 1) / len(targets))
+            continue
+        # Each position is scored and saved on its own, one at a time - not
+        # all held back for a single save at the end, so progress survives
+        # an interruption and earlier results are visible right away.
+        # Re-fetches Saved Jobs and re-finds `job` by identity (rather than
+        # reusing the stale `records`/index `i` from before this possibly
+        # long, Ollama-bound call) so a record edited or removed elsewhere
+        # mid-batch isn't silently overwritten or resurrected - the same
+        # protection job_matching.score_matches already has for Matching
+        # Jobs.
+        current = storage.load_saved()
+        idx = find_index(current, job)
+        if idx is None:
+            errors.append(f"{job.get('company', '?')}: no longer in Saved Jobs - skipped")
+            progress.progress((n + 1) / len(targets))
+            continue
+        current[idx].update(result)
+        storage.save_saved(current)
+        scored += 1
         progress.progress((n + 1) / len(targets))
 
     progress.empty()
     status_box.empty()
     for error in errors:
         st.warning(error)
-    st.success(f"Analyzed {len(targets) - len(errors)} of {len(targets)} position(s).")
+    st.success(f"Analyzed {scored} of {len(targets)} position(s).")
     st.rerun()
