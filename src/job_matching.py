@@ -28,8 +28,18 @@ find_tracked()/tracked_identities() wrappers below are this module's own
 small storage-loading adapter around it, kept here (rather than in
 job_ingestion_services) because they exist purely for this module's own
 lifecycle operations below (save_to_saved_jobs, apply_to_applied_jobs,
-mark_status_from_reality, tracked_elsewhere, score_matches), which are
-unrelated to ingestion and out of that package's scope.
+mark_status_from_reality, tracked_elsewhere), which are unrelated to
+ingestion and out of that package's scope. _find_index/_find_corresponding
+are a second, separate pair of thin wrappers over JobIdentityMatcher's
+same-named methods, kept here for the same reason: _find_index locates a
+record within *this module's own* lists (used by every lifecycle
+operation above, including find_tracked()'s own callers, to find the
+record before checking find_tracked(), and by score_matches below to
+re-find a record after a reload); _find_corresponding's only caller is
+apply_to_applied_jobs's Saved-record cross-list lookup. saved_view.py's
+own bulk fit-analysis calls JobIdentityMatcher.find_index directly
+instead - its own self-list re-find, on Saved Jobs rather than Matching
+Jobs, so it has no reason to go through this module's wrapper.
 """
 
 import datetime as dt

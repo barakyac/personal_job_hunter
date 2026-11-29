@@ -438,9 +438,15 @@ def _run_bulk_fit_analysis() -> None:
         # Re-fetches Saved Jobs and re-finds `job` by identity (rather than
         # reusing the stale `records`/index `i` from before this possibly
         # long, Ollama-bound call) so a record edited or removed elsewhere
-        # mid-batch isn't silently overwritten or resurrected - the same
-        # protection job_matching.score_matches already has for Matching
-        # Jobs.
+        # mid-batch isn't silently overwritten or resurrected. find_index,
+        # not find_corresponding - this is a self-list lookup (`job` came
+        # from this same Saved Jobs list, just reloaded), and an Untitled,
+        # link-less Saved record must still be able to find itself, which
+        # find_corresponding's stricter non-empty-company+title requirement
+        # would refuse. find_index's own fallback now carries the same
+        # conflicting-link skip find_corresponding does, so two distinct
+        # Saved records sharing a company+title can't be confused for one
+        # another here either.
         current = storage.load_saved()
         idx = find_index(current, job)
         if idx is None:

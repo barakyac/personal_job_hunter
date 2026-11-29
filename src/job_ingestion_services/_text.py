@@ -14,3 +14,15 @@ def to_text(value: object) -> str:
     given at all, rather than raising an AttributeError that would abort
     the whole import over one bad candidate."""
     return value if isinstance(value, str) else ""
+
+
+def to_number(value: object) -> int | float | None:
+    """to_text's counterpart for a numeric candidate field (fit_score,
+    required_years_min): the value itself if it's a real int/float, else
+    None. bool is deliberately excluded even though it's an int subclass -
+    True/False are never a meaningful fit score or years figure. A
+    candidate carrying a malformed value here (a list, dict, or string -
+    reachable from an external source such as scripts/add_match.py --json)
+    becomes None the same way a malformed text field becomes "", rather
+    than being stored verbatim for some later consumer to choke on."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None

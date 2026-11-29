@@ -40,6 +40,19 @@ def test_ingest_matches_allows_a_distinct_posting_at_the_same_company():
     assert len(storage.load_matched()) == 2
 
 
+def test_ingest_matches_dedups_two_identical_candidates_within_the_same_batch():
+    # Regression guard: `matched` is mutated in place as the batch is
+    # walked (see ingest_matches's own docstring), so a duplicate within
+    # one call - not yet saved to disk when the second candidate is
+    # checked - must still be caught, not just a duplicate across two
+    # separate calls (see the skip test above).
+    counts = service.ingest_matches([_job(), _job()], "src")
+
+    assert counts["added"] == 1
+    assert counts["already_tracked"] == 1
+    assert len(storage.load_matched()) == 1
+
+
 def test_ingest_matches_reports_invalid_without_writing_anything():
     counts = service.ingest_matches([{"company": "Acme"}], "src")
 

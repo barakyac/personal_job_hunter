@@ -646,13 +646,20 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
 
     Returns (company, was_added) - was_added is False, and nothing is
     written, in two distinct cases: this exact posting is already tracked
-    (by link, or by company+title when neither side has a link - never
-    merely because the *company* is already tracked elsewhere: see
-    JobIdentityMatcher, the sole authority on that now - a distinct second
-    role at an already-tracked company must still be added), or extraction
-    found no usable company at all. Callers tell the two apart via the
-    session-state action this method records ("skipped" vs "invalid"), not
-    via `company`, which is returned either way."""
+    (by link, or by company+title when either side has no link - via
+    JobIdentityMatcher.find_tracked, which this duplicate check goes
+    through; never merely because the *company* is already tracked
+    elsewhere, so a distinct second role at an already-tracked company must
+    still be added), or extraction found no usable company at all. Note
+    this module's other, status-lookup call sites (_analyze_company,
+    _apply_suggestion, _render_manual_status_control) still go through
+    storage.find_record_index instead, called there with company only (no
+    title argument) - a plainer, company-only rule, ambiguous (returns
+    None) whenever more than one Applied record shares that company.
+    JobIdentityMatcher is not yet the sole identity check in this file.
+    Callers tell the two apart via the session-state action this
+    method records ("skipped" vs "invalid"), not via `company`, which is
+    returned either way."""
     fields = job_extract.extract_opportunity_fields(msg["subject"], msg["snippet"])
     company = fields["company"]
 

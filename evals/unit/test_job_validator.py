@@ -145,7 +145,51 @@ def test_build_matched_record_does_not_crash_on_a_malformed_title():
     record = validator.build_matched_record(
         {"company": "Acme", "title": ["Engineer"], "link": "https://acme.example/1"}, "src"
     )
-    assert record["title"] == ["Engineer"]  # stored as-is, never crashes building the record
+    assert record["title"] == ""  # coerced to empty, not stored verbatim
+
+
+def test_build_matched_record_falls_back_to_unknown_on_a_non_string_posting_status():
+    # Same regression guard as build_saved_record: a truthy non-string
+    # posting_status must not bypass the Unknown default.
+    record = validator.build_matched_record(
+        {"company": "Acme", "title": "Engineer", "posting_status": {"not": "a string"}}, "src"
+    )
+    assert record["posting_status"] == storage.POSTING_STATUS_UNKNOWN
+
+
+def test_build_matched_record_keeps_a_numeric_fit_score():
+    # Also guards the loop's own fit_score/required_years_min exclusion:
+    # if a future change let to_text() run over every column instead,
+    # to_text(8) would silently zero out a real numeric fit score.
+    record = validator.build_matched_record(
+        {"company": "Acme", "title": "Engineer", "fit_score": 8}, "src"
+    )
+    assert record["fit_score"] == 8
+
+
+def test_build_matched_record_discards_a_malformed_fit_score():
+    # fit_score/required_years_min aren't necessarily internal-only data -
+    # scripts/add_match.py --json loads a candidate dict straight from a
+    # file - so a malformed value here must become None/"" the same way a
+    # malformed text field becomes "", not get stored verbatim.
+    record = validator.build_matched_record(
+        {"company": "Acme", "title": "Engineer", "fit_score": ["not", "a", "number"]}, "src"
+    )
+    assert record["fit_score"] is None
+
+
+def test_build_matched_record_discards_a_malformed_required_years_min():
+    record = validator.build_matched_record(
+        {"company": "Acme", "title": "Engineer", "required_years_min": {"not": "a number"}}, "src"
+    )
+    assert record["required_years_min"] == ""
+
+
+def test_build_matched_record_keeps_a_numeric_required_years_min():
+    record = validator.build_matched_record(
+        {"company": "Acme", "title": "Engineer", "required_years_min": 5}, "src"
+    )
+    assert record["required_years_min"] == 5
 
 
 def test_build_saved_record_does_not_crash_on_a_malformed_title():

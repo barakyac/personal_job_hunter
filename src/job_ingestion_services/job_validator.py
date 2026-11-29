@@ -16,7 +16,7 @@ import datetime as dt
 import re
 
 from src import storage
-from src.job_ingestion_services._text import to_text
+from src.job_ingestion_services._text import to_number, to_text
 
 # A years-of-experience mention anywhere in the same clause as one of these
 # words is a preference, not a requirement - "3+ years preferred" must never
@@ -137,16 +137,36 @@ class JobValidator:
         posting_checked_at directly on the candidate dict it hands in,
         and that explicit value is copied straight through by the
         MATCHED_COLUMNS loop below. Anything else defaults to Unknown,
-        regardless of source."""
+        regardless of source.
+
+        Every text column is read through to_text() the same way build_
+        saved_record/build_applied_record do, so a malformed field (a list,
+        a dict, ...) becomes "" rather than being stored verbatim - in
+        particular, a non-string posting_status can never bypass the
+        Unknown default below. fit_score/required_years_min are the two
+        numeric columns and go through to_number() instead, for the same
+        reason: a candidate reaching this method isn't necessarily
+        internal-only data (scripts/add_match.py --json loads one straight
+        from a file, unfiltered), so a malformed value here (a list,
+        dict, or string) must become None rather than being stored
+        verbatim too. required_years_min is left at its "" default when
+        absent/malformed; fit_score is set separately below, deliberately
+        to None (not "") in both of those cases - unscored-vs-scored
+        callers (_fit_score_sort_key, the Saved/Matching Jobs UIs) already
+        treat None and "" the same way, but score_matches's own tests pin
+        None specifically for a not-yet-scored match."""
         record = {col: "" for col in storage.MATCHED_COLUMNS}
         for col in storage.MATCHED_COLUMNS:
-            value = candidate.get(col)
-            if value is not None:
-                record[col] = value.strip() if isinstance(value, str) else value
+            if col == "required_years_min":
+                value = to_number(candidate.get(col))
+                if value is not None:
+                    record[col] = value
+            elif col != "fit_score":
+                record[col] = to_text(candidate.get(col)).strip()
+        record["fit_score"] = to_number(candidate.get("fit_score"))
         record["source"] = record["source"] or source
         record["date_found"] = record["date_found"] or dt.date.today().isoformat()
         record["match_status"] = storage.MATCH_STATUS_NEW
-        record["fit_score"] = candidate.get("fit_score")
         if not record["posting_status"]:
             record["posting_status"] = storage.POSTING_STATUS_UNKNOWN
         return record

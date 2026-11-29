@@ -116,40 +116,56 @@ class JobIdentityMatcher:
 
     def find_index(self, records: list[dict], record: dict) -> int | None:
         """Locate `record` within its own list (normally unique) - a
-        plainer company+title fallback than find_corresponding's, fine
-        here since a second, unrelated record in the *same* list sharing
-        that company+title is not a case this is meant to resolve."""
+        plainer company+title fallback than find_corresponding's: still
+        allows a bare company+"" match (an Untitled, link-less record
+        looking itself up after a reload, this method's own common case),
+        which find_corresponding deliberately refuses.
+
+        A full pass over every record for a canonical-link match always
+        runs first, before any company+title fallback is even considered -
+        never interleaved record-by-record with the fallback check, so a
+        record earlier in the list that merely shares a company+title can
+        never shadow a later record that actually carries `record`'s real
+        link. The fallback pass itself still skips a company+title match
+        whose own link conflicts with `record`'s: two distinct records can
+        legitimately share a company+title (a second open role, or the
+        same job saved twice, once with a link and once without), and
+        blindly returning the first one found could silently relocate a
+        reloaded lookup onto the wrong record."""
         link = self.canonicalize_link(record.get("link", ""))
-        for i, r in enumerate(records):
-            if link and self.canonicalize_link(r.get("link", "")) == link:
-                return i
+        if link:
+            for i, r in enumerate(records):
+                if self.canonicalize_link(r.get("link", "")) == link:
+                    return i
         identity = self.identity_key(record)
         for i, r in enumerate(records):
+            r_link = self.canonicalize_link(r.get("link", ""))
+            if link and r_link and r_link != link:
+                continue
             if self.identity_key(r) == identity:
                 return i
         return None
 
     def find_corresponding(self, records: list[dict], candidate: dict) -> int | None:
         """Find the one record in `records` (a *different* list, e.g.
-        Saved Jobs) that corresponds to `candidate` - the same matching
-        rule find_tracked() uses, not find_index()'s plainer company+title
-        fallback. find_index's fallback would happily match any record
-        sharing a company+title even when it (or candidate) also carries a
-        real link that points elsewhere - fine for find_index's own use
-        (locating a record within its own list, normally unique), but
-        wrong across two lists where a second, unrelated record can share
-        that company+title. Also requires a non-empty company+title,
-        unlike find_index, so two records with neither set don't
-        spuriously "match"."""
+        Saved Jobs) that corresponds to `candidate` - the same two-pass
+        structure find_index uses (a full canonical-link pass before any
+        company+title fallback, so ordering within `records` can never
+        shadow a real link match), but requires a non-empty company+title
+        for the fallback, unlike find_index, so two records with neither
+        set don't spuriously "match" across two different lists."""
         link = self.canonicalize_link(candidate.get("link", ""))
+        if link:
+            for i, r in enumerate(records):
+                if self.canonicalize_link(r.get("link", "")) == link:
+                    return i
         identity = self.identity_key(candidate)
-        has_identity = all(identity)
+        if not all(identity):
+            return None
         for i, r in enumerate(records):
             r_link = self.canonicalize_link(r.get("link", ""))
-            if link and r_link == link:
-                return i
-            if has_identity and self.identity_key(r) == identity:
-                if link and r_link and r_link != link:
-                    continue
+            if link and r_link and r_link != link:
+                continue
+            if self.identity_key(r) == identity:
                 return i
         return None
