@@ -333,6 +333,9 @@ class JobValidator:
         the candidate carries an explicit posting_status - nothing about
         adding a position (an email, a pasted link, a manual form) is
         itself proof the posting is still accepting applications.
+        posting_checked_at defaults to "" the same way, carried through
+        only when the candidate explicitly set it - kept consistent with
+        build_matched_record's generic MATCHED_COLUMNS copy-through.
 
         Only ever called after validate_destination_candidate has passed,
         but title/link/location/salary aren't covered by that check - read

@@ -297,17 +297,23 @@ def _scan_unlisted_applications() -> None:
     reported via UNLISTED_ERRORS_KEY, not folded into the same empty
     "company" a genuine non-match produces - the two used to be
     indistinguishable, which made a failed scan look identical to
-    "nothing found here" with no indication anything went wrong."""
+    "nothing found here" with no indication anything went wrong. Every
+    early return below (auth failure, Gmail error) clears
+    UNLISTED_ERRORS_KEY too, so a later, unrelated scan failure never
+    shows a previous scan's now-stale classification warnings next to it,
+    misattributed to the current failure."""
     with st.spinner("Scanning Gmail for applications not tracked here..."):
         try:
             service = gmail_client.get_service()
         except gmail_client.GmailAuthError as exc:
             st.warning(str(exc))
             st.session_state[UNLISTED_KEY] = None
+            st.session_state.pop(UNLISTED_ERRORS_KEY, None)
             return
         except gmail_client.GmailError as exc:
             st.error(str(exc))
             st.session_state[UNLISTED_KEY] = None
+            st.session_state.pop(UNLISTED_ERRORS_KEY, None)
             return
 
         query = gmail_client.build_unlisted_applications_query()
@@ -315,6 +321,7 @@ def _scan_unlisted_applications() -> None:
             messages = gmail_client.search_messages(query, service=service, max_results=15)
         except gmail_client.GmailError as exc:
             st.session_state[UNLISTED_KEY] = exc
+            st.session_state.pop(UNLISTED_ERRORS_KEY, None)
             st.session_state[LAST_SYNC_KEY] = _now_label()
             return
 
@@ -939,13 +946,14 @@ def render() -> None:
     elif isinstance(unlisted, list):
         pending_unlisted = [
             item for item in unlisted
-            if st.session_state.get(UNLISTED_ACTIONS_KEY, {}).get(item["msg"]["id"]) not in ("added", "dismissed")
+            if st.session_state.get(UNLISTED_ACTIONS_KEY, {}).get(item["msg"]["id"])
+            not in ("added", "dismissed", "skipped", "invalid")
         ]
         st.subheader(f"Untracked applications ({len(pending_unlisted)})")
         if not unlisted:
             st.caption("No untracked application emails found.")
         elif not pending_unlisted:
-            st.caption("All clear - every match here has been added or dismissed.")
+            st.caption("All clear - every match here has been added, dismissed, or already tracked.")
         else:
             st.caption("Application emails for companies not yet in Saved or Applied Positions.")
             for item in unlisted:

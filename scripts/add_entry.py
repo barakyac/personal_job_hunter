@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src import storage
 from src.job_ingestion_services import JobIngestionService
 
-_BUCKET_LABELS = {"matched": "Matching Jobs", "saved": "Saved Jobs", "applied": "Applied Positions"}
+_BUCKET_LABELS = {"saved": "Saved Jobs", "applied": "Applied Positions"}
 _ingestion_service = JobIngestionService()
 
 

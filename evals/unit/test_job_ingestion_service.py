@@ -110,9 +110,10 @@ def test_ingest_tracked_record_does_not_skip_for_a_matching_jobs_only_hit():
     # real bug: a Gmail application-confirmation email for a job also
     # surfaced as a match used to be silently refused here, losing the
     # user's actual application with no way to record it). The stale
-    # Matching Jobs copy is left alone - matches_view.py's own
-    # tracked_elsewhere()/mark_status_from_reality() already detects and
-    # reconciles that once the user next looks at it.
+    # Matching Jobs copy is left alone - job_matching.py's tracked_
+    # elsewhere()/mark_status_from_reality() (called from matches_view.py)
+    # can reconcile that once the user revisits the match and resolves the
+    # conflict there; nothing here triggers that automatically.
     storage.save_matched([_job()])
 
     result = service.ingest_tracked_record(_job(), "saved", validator.build_saved_record)

@@ -1513,11 +1513,15 @@ def test_save_all_continues_past_a_failure_and_reports_it(monkeypatch):
 def test_save_all_reports_an_invalid_entry_separately_from_a_normal_add(monkeypatch):
     # Regression guard for the batch ("Save All") path: an invalid (no
     # usable company) opportunity mixed into the same batch as a normal
-    # one must still be counted and reported as "invalid", not silently
-    # folded into skipped_count or dropped from the summary entirely - the
-    # single-opportunity path already got this fix (see
-    # test_opportunity_with_no_extractable_company_is_reported_distinctly_
-    # from_already_tracked); this is the same bug's batch-mode shape.
+    # one must not block or corrupt the valid one's processing, and must
+    # end up persisted (via its session-state action/caption, which is
+    # all that survives _add_all_opportunities's trailing st.rerun() - see
+    # below) as "invalid", never silently relabeled "skipped". This does
+    # NOT exercise _add_all_opportunities's own invalid_count/skipped_count
+    # summary-message branching (src/mail_view.py) - that transient
+    # st.info text is wiped by the same rerun before this snapshot, same
+    # as every other test of this flow, so a regression confined to just
+    # that summary wording wouldn't be caught here.
     _connect_with_two_opportunities(monkeypatch)
 
     monkeypatch.setattr(
@@ -1536,12 +1540,6 @@ def test_save_all_reports_an_invalid_entry_separately_from_a_normal_add(monkeypa
     assert not at.exception
     saved = storage.load_saved()
     assert [r["company"] for r in saved] == ["Globex"]
-    # The trailing st.rerun() in _add_all_opportunities wipes the transient
-    # summary messages before this snapshot (same as every other test of
-    # this flow) - the persisted per-item action/caption is what survives,
-    # same mechanism test_opportunity_with_no_extractable_company_is_
-    # reported_distinctly_from_already_tracked checks for the single-add
-    # path.
     captions = [c.value for c in at.caption]
     assert any("Couldn't identify a company for this posting - not added" in c for c in captions)
     assert any("Added to Saved Positions" in c for c in captions)
@@ -1702,6 +1700,93 @@ def test_find_untracked_applications_reports_a_classification_failure_distinctly
     assert any("Untracked applications (1)" in s.value for s in at.subheader)
     assert any(b.key == "add_unlisted_app-2" for b in at.button)
     assert not any(b.key == "add_unlisted_app-1" for b in at.button)
+
+
+def test_skipped_unlisted_application_no_longer_counts_as_pending(monkeypatch):
+    # Regression guard: the "Untracked applications (N)" header and "All
+    # clear" caption used to only treat "added"/"dismissed" as finished -
+    # a "skipped" (dedup safety net fired on click) or "invalid" (no usable
+    # company) outcome still has no further action available (see
+    # _render_unlisted_application), but kept inflating N and suppressing
+    # "All clear" forever.
+    _connect_for_unlisted_scan(monkeypatch)
+
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "id": "app-1", "thread_id": "t1", "subject": "Thank you for applying to Acme",
+                    "sender": "careers@acme.example", "date": "Mon, 1 Jan 2026",
+                    "snippet": "We received your application.", "looks_like_rejection": False,
+                }
+            ]
+            if "thank you for applying" in query
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description, model=job_extract.DEFAULT_MODEL: {
+            "company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""
+        },
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="scan_unlisted_btn").click().run()
+    assert any("Untracked applications (1)" in s.value for s in at.subheader)
+
+    # Something else tracks this exact posting between the scan and the
+    # click - the write-time dedup safety net fires, reporting "skipped".
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": ""}])
+    at = at.button(key="add_unlisted_app-1").click().run()
+
+    assert not at.exception
+    assert any("Untracked applications (0)" in s.value for s in at.subheader)
+    assert any("All clear" in c.value for c in at.caption)
+
+
+def test_unlisted_scan_errors_are_cleared_by_a_later_failed_rescan(monkeypatch):
+    # Regression guard: a Gmail auth/search failure on rescan used to leave
+    # a previous successful scan's Ollama-classification-failure warnings
+    # on screen, misattributed to the new (unrelated) failure.
+    _connect_for_unlisted_scan(monkeypatch)
+
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "id": "app-1", "thread_id": "t1", "subject": "Thank you for applying to Acme",
+                    "sender": "careers@acme.example", "date": "Mon, 1 Jan 2026",
+                    "snippet": "We received your application.", "looks_like_rejection": False,
+                }
+            ]
+            if "thank you for applying" in query
+            else []
+        ),
+    )
+
+    def flaky_extract(description, model=job_extract.DEFAULT_MODEL):
+        raise ollama_client.OllamaError("Could not reach Ollama")
+
+    monkeypatch.setattr(job_extract, "extract_fields", flaky_extract)
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="scan_unlisted_btn").click().run()
+    assert any("Could not reach Ollama" in w.value for w in at.warning)
+
+    def failing_get_service():
+        raise gmail_client.GmailAuthError("Sign-in expired")
+
+    monkeypatch.setattr(gmail_client, "get_service", failing_get_service)
+    at = at.button(key="scan_unlisted_btn").click().run()
+
+    assert not at.exception
+    assert not any("Could not reach Ollama" in w.value for w in at.warning)
 
 
 def test_adding_untracked_application_creates_applied_record(monkeypatch):
@@ -2092,8 +2177,9 @@ def test_add_opportunity_as_saved_is_not_blocked_by_a_matching_jobs_only_hit(mon
     saved = storage.load_saved()
     assert len(saved) == 1
     assert saved[0]["company"] == "Acme"
-    # The Matching Jobs copy is left as-is - matches_view.py's own
-    # tracked_elsewhere()/mark_status_from_reality() reconciles it.
+    # The Matching Jobs copy is left as-is - job_matching.py's tracked_
+    # elsewhere()/mark_status_from_reality() (via matches_view.py) can
+    # reconcile it once the user revisits that match, but not on its own.
     assert len(storage.load_matched()) == 1
 
 

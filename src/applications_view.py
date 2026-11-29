@@ -13,7 +13,7 @@ import streamlit as st
 from src import applied_view, board_view, layout, storage
 from src.job_ingestion_services import JobIngestionService
 
-_ALREADY_TRACKED_BUCKETS = {"matched": "Matching Jobs", "saved": "Saved Jobs", "applied": "Applied Positions"}
+_ALREADY_TRACKED_BUCKETS = {"saved": "Saved Jobs", "applied": "Applied Positions"}
 _ingestion_service = JobIngestionService()
 
 

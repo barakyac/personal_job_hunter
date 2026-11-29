@@ -137,10 +137,11 @@ class JobIngestionService:
         Saved/Applied addition (e.g. a Gmail application-confirmation email
         for a job the app had also surfaced as a match) with no way for the
         caller to recover it. The stale Matching Jobs copy is left as-is -
-        see matches_view.py's tracked_elsewhere()/mark_status_from_reality(),
-        which already detects and reconciles a match that's been tracked
-        elsewhere by the time the user next looks at it, regardless of how
-        that happened.
+        see job_matching.py's tracked_elsewhere()/mark_status_from_reality()
+        (called from matches_view.py), which can detect and reconcile a
+        match that's been tracked elsewhere - but only once the user
+        revisits that match and resolves the conflict dialog there; nothing
+        here triggers that automatically.
 
         Returns {"added": bool, "reason": "invalid"|"already_tracked"|None,
         "already_tracked_in": "saved"|"applied"|None}. Every existing
