@@ -39,7 +39,67 @@ def test_paste_popover_creates_saved_position(monkeypatch):
     assert records[0]["salary"] == "100k"
     assert records[0]["description"] == "We are Acme, hiring a Backend Engineer."
     assert records[0]["link"] == "https://acme.example/jobs/1"
-    assert records[0]["posting_status"] == storage.POSTING_STATUS_OPEN
+    # Nobody has confirmed this posting is still accepting applications -
+    # pasting a link is not itself a confirmation, so it defaults Unknown.
+    assert records[0]["posting_status"] == storage.POSTING_STATUS_UNKNOWN
+
+
+def test_paste_popover_reports_a_missing_company_distinctly_from_already_tracked(monkeypatch):
+    # Regression guard: ingest_tracked_record's "invalid" (no usable
+    # company) result used to be shown with the same "already tracked"
+    # message as a real duplicate - misleading, since nothing here is
+    # actually tracked anywhere.
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description: {"company": "", "title": "Backend Engineer", "location": "", "salary": ""},
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("Some posting with no clear company.")
+    at.button(key="create_from_paste_btn").click().run()
+
+    assert not at.exception
+    assert storage.load_saved() == []
+    assert any("Couldn't identify a company" in e.value for e in at.error)
+    assert not any("already tracked" in i.value for i in at.info)
+
+
+def test_paste_popover_skips_a_posting_already_in_saved_jobs_without_duplicating(monkeypatch):
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("We are Acme, hiring a Backend Engineer.")
+    at.button(key="create_from_paste_btn").click().run()
+
+    assert not at.exception
+    assert len(storage.load_saved()) == 1
+    assert any("already tracked" in i.value for i in at.info)
+
+
+def test_paste_popover_skips_a_posting_already_in_applied_positions_without_duplicating(monkeypatch):
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("We are Acme, hiring a Backend Engineer.")
+    at.button(key="create_from_paste_btn").click().run()
+
+    assert not at.exception
+    assert storage.load_saved() == []
+    assert any("already tracked" in i.value for i in at.info)
 
 
 def test_fit_help_shows_truncated_notes_even_with_no_fit_detail_fields():
@@ -611,6 +671,46 @@ def test_calculate_fit_persists_each_position_before_scoring_the_next(monkeypatc
     # Acme's score was already written to storage by the time Globex was
     # analyzed - each position is saved separately, not all at the end.
     assert seen_acme_score_before_globex == [7]
+
+
+def test_calculate_fit_does_not_resurrect_a_position_removed_mid_batch(monkeypatch):
+    # Regression guard: _run_bulk_fit_analysis used to index into the
+    # records list/snapshot it loaded before the (possibly long,
+    # Ollama-bound) batch started, and reported its final count as
+    # len(targets) - len(errors) instead of an explicit counter - the same
+    # silent-miscount shape job_matching.score_matches was already fixed
+    # to avoid. If a target is removed (e.g. moved to Applied) by another
+    # session between the batch starting and that record's turn, this
+    # must neither resurrect it nor count it as scored.
+    from src import fit_analysis
+
+    storage.save_resume("My resume")
+    storage.save_saved(
+        [
+            {"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"},
+            {"company": "Globex", "title": "Frontend", "link": "", "date_saved": "2026-01-02"},
+        ]
+    )
+
+    def fake_analyze(resume_text, job, model=None):
+        if job["company"] == "Globex":
+            # Simulate another session removing this exact position while
+            # this (slow) analysis was in flight.
+            remaining = [r for r in storage.load_saved() if r["company"] != "Globex"]
+            storage.save_saved(remaining)
+        return {"fit_score": 8, "fit_notes": "Strong match."}
+
+    monkeypatch.setattr(fit_analysis, "analyze", fake_analyze)
+
+    at = AppTest.from_function(_render_saved).run()
+    at = at.button(key="calc_fit_saved_btn").click().run()
+
+    assert not at.exception
+    saved = storage.load_saved()
+    # Not resurrected, and not left with a second (duplicate) Globex
+    # record either - the removal mid-batch is respected.
+    assert [r["company"] for r in saved] == ["Acme"]
+    assert saved[0]["fit_score"] == 8
 
 
 def test_analyze_fit_row_button_scores_a_single_position(monkeypatch):

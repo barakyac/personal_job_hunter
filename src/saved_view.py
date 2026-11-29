@@ -3,6 +3,9 @@ from datetime import date
 import streamlit as st
 
 from src import fit_analysis, job_extract, layout, ollama_client, storage
+from src.job_ingestion_services import JobIngestionService
+
+_ingestion_service = JobIngestionService()
 
 
 def _unverified_fields_warning(fields: dict) -> str:
@@ -187,25 +190,38 @@ def _render_add_job_popover() -> None:
                     except ollama_client.OllamaError as exc:
                         st.error(str(exc))
                     else:
-                        records = storage.load_saved()
-                        records.append({
+                        candidate = {
                             "company": fields["company"],
                             "title": fields["title"],
                             "link": link.strip(),
                             "location": fields["location"],
                             "salary": fields["salary"],
-                            "posting_status": storage.POSTING_STATUS_OPEN,
-                            "date_saved": date.today().isoformat(),
-                            "notes": "",
                             "description": description,
-                        })
-                        storage.save_saved(records)
-                        st.session_state["paste_popover_version"] = paste_version + 1
-                        st.success(f"Added {fields['company'] or 'position'} to Saved Positions.")
-                        warning = _unverified_fields_warning(fields)
-                        if warning:
-                            st.warning(warning)
-                        st.rerun()
+                        }
+                        result = _ingestion_service.ingest_tracked_record(
+                            candidate, "saved", _ingestion_service.validator.build_saved_record
+                        )
+                        if not result["added"]:
+                            # No rerun here - unlike a successful add, nothing
+                            # changed (no new widget version to advance to),
+                            # and this message would otherwise be wiped by
+                            # the rerun before the user ever sees it.
+                            if result["reason"] == "invalid":
+                                st.error(
+                                    "Couldn't identify a company for this posting - nothing was added. "
+                                    "Try pasting the job description yourself."
+                                )
+                            else:
+                                st.info(
+                                    f"{fields['company'] or 'This position'} is already tracked - not added again."
+                                )
+                        else:
+                            st.session_state["paste_popover_version"] = paste_version + 1
+                            st.success(f"Added {fields['company'] or 'position'} to Saved Positions.")
+                            warning = _unverified_fields_warning(fields)
+                            if warning:
+                                st.warning(warning)
+                            st.rerun()
 
 
 def _fit_tooltip(record: dict) -> str:
@@ -404,6 +420,8 @@ def _run_bulk_fit_analysis() -> None:
     progress = st.progress(0.0)
     status_box = st.empty()
     errors = []
+    scored = 0
+    find_index = _ingestion_service.identity_matcher.find_index
 
     for n, i in enumerate(targets):
         job = records[i]
@@ -412,18 +430,37 @@ def _run_bulk_fit_analysis() -> None:
             result = fit_analysis.analyze(resume_text, job)
         except ollama_client.OllamaError as exc:
             errors.append(f"{job.get('company', '?')}: {exc}")
-        else:
-            # Each position is scored and saved on its own, one at a time -
-            # not all held back for a single save at the end, so progress
-            # survives an interruption and earlier results are visible
-            # right away.
-            records[i].update(result)
-            storage.save_saved(records)
+            progress.progress((n + 1) / len(targets))
+            continue
+        # Each position is scored and saved on its own, one at a time - not
+        # all held back for a single save at the end, so progress survives
+        # an interruption and earlier results are visible right away.
+        # Re-fetches Saved Jobs and re-finds `job` by identity (rather than
+        # reusing the stale `records`/index `i` from before this possibly
+        # long, Ollama-bound call) so a record edited or removed elsewhere
+        # mid-batch isn't silently overwritten or resurrected. find_index,
+        # not find_corresponding - this is a self-list lookup (`job` came
+        # from this same Saved Jobs list, just reloaded), and an Untitled,
+        # link-less Saved record must still be able to find itself, which
+        # find_corresponding's stricter non-empty-company+title requirement
+        # would refuse. find_index's own fallback now carries the same
+        # conflicting-link skip find_corresponding does, so two distinct
+        # Saved records sharing a company+title can't be confused for one
+        # another here either.
+        current = storage.load_saved()
+        idx = find_index(current, job)
+        if idx is None:
+            errors.append(f"{job.get('company', '?')}: no longer in Saved Jobs - skipped")
+            progress.progress((n + 1) / len(targets))
+            continue
+        current[idx].update(result)
+        storage.save_saved(current)
+        scored += 1
         progress.progress((n + 1) / len(targets))
 
     progress.empty()
     status_box.empty()
     for error in errors:
         st.warning(error)
-    st.success(f"Analyzed {len(targets) - len(errors)} of {len(targets)} position(s).")
+    st.success(f"Analyzed {scored} of {len(targets)} position(s).")
     st.rerun()

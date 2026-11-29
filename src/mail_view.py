@@ -3,6 +3,10 @@ import datetime as dt
 import streamlit as st
 
 from src import fit_analysis, gmail_client, job_extract, mail_analysis, ollama_client, storage
+from src.applications_view import _already_tracked_warning
+from src.job_ingestion_services import JobIngestionService
+
+_ingestion_service = JobIngestionService()
 
 SCAN_RESULTS_KEY = "gmail_scan_results"
 OPPORTUNITIES_KEY = "gmail_new_opportunities"
@@ -11,8 +15,11 @@ LAST_SYNC_KEY = "gmail_last_sync"
 ANALYSIS_KEY = "gmail_mail_analysis"
 OPPORTUNITY_ACTIONS_KEY = "gmail_opportunity_actions"
 OPPORTUNITY_UNVERIFIED_KEY = "gmail_opportunity_unverified"
+OPPORTUNITY_TRACKED_IN_KEY = "gmail_opportunity_tracked_in"
 UNLISTED_KEY = "gmail_unlisted_applications"
 UNLISTED_ACTIONS_KEY = "gmail_unlisted_actions"
+UNLISTED_ERRORS_KEY = "gmail_unlisted_errors"
+UNLISTED_TRACKED_IN_KEY = "gmail_unlisted_tracked_in"
 
 
 def _friendly_auth_error(message: str) -> str:
@@ -173,7 +180,7 @@ def _confirm_disconnect_dialog() -> None:
     with confirm_col:
         if st.button("Disconnect", key="confirm_disconnect_gmail_btn", type="primary"):
             _disconnect_gmail()
-            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY):
+            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY, UNLISTED_ERRORS_KEY):
                 st.session_state.pop(key, None)
             st.rerun()
     with cancel_col:
@@ -195,7 +202,7 @@ def _confirm_reset_dialog() -> None:
     with confirm_col:
         if st.button("Reset", key="confirm_reset_gmail_btn", type="primary"):
             _reset_gmail_setup()
-            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY):
+            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY, UNLISTED_ERRORS_KEY):
                 st.session_state.pop(key, None)
             st.rerun()
     with cancel_col:
@@ -287,17 +294,29 @@ def _scan_unlisted_applications() -> None:
     The Gmail query itself doesn't exclude already-tracked companies (see
     gmail_client.build_unlisted_applications_query) - company+title
     matching against what's already tracked only happens below, once
-    extraction knows the title too."""
+    extraction knows the title too.
+
+    A classification failure for one message (Ollama down, timed out) is
+    reported via UNLISTED_ERRORS_KEY, not folded into the same empty
+    "company" a genuine non-match produces - the two used to be
+    indistinguishable, which made a failed scan look identical to
+    "nothing found here" with no indication anything went wrong. Every
+    early return below (auth failure, Gmail error) clears
+    UNLISTED_ERRORS_KEY too, so a later, unrelated scan failure never
+    shows a previous scan's now-stale classification warnings next to it,
+    misattributed to the current failure."""
     with st.spinner("Scanning Gmail for applications not tracked here..."):
         try:
             service = gmail_client.get_service()
         except gmail_client.GmailAuthError as exc:
             st.warning(str(exc))
             st.session_state[UNLISTED_KEY] = None
+            st.session_state.pop(UNLISTED_ERRORS_KEY, None)
             return
         except gmail_client.GmailError as exc:
             st.error(str(exc))
             st.session_state[UNLISTED_KEY] = None
+            st.session_state.pop(UNLISTED_ERRORS_KEY, None)
             return
 
         query = gmail_client.build_unlisted_applications_query()
@@ -305,10 +324,12 @@ def _scan_unlisted_applications() -> None:
             messages = gmail_client.search_messages(query, service=service, max_results=15)
         except gmail_client.GmailError as exc:
             st.session_state[UNLISTED_KEY] = exc
+            st.session_state.pop(UNLISTED_ERRORS_KEY, None)
             st.session_state[LAST_SYNC_KEY] = _now_label()
             return
 
     classified = []
+    errors = []
     if messages:
         progress = st.progress(0.0)
         status_box = st.empty()
@@ -316,8 +337,17 @@ def _scan_unlisted_applications() -> None:
             status_box.text(f"Classifying: {msg['subject']}...")
             try:
                 fields = job_extract.extract_fields(f"{msg['subject']}\n{msg['snippet']}")
-            except ollama_client.OllamaError:
-                fields = {"company": "", "title": "", "location": "", "salary": ""}
+            except ollama_client.OllamaError as exc:
+                # A real classification failure (Ollama down, timed out) is
+                # not the same as the model correctly finding no company in
+                # this message - both used to collapse into the same empty
+                # "company" and vanish from the results with no trace, which
+                # made a failed scan look identical to "nothing found" (the
+                # same silent-miscount shape this project has already fixed
+                # elsewhere - see job_matching.gmail_alert_candidates).
+                errors.append(f"{msg['subject']}: {exc}")
+                progress.progress((n + 1) / len(messages))
+                continue
             if fields.get("company") and not _application_already_tracked(fields["company"], fields.get("title", "")):
                 classified.append({"msg": msg, "fields": fields})
             progress.progress((n + 1) / len(messages))
@@ -325,6 +355,7 @@ def _scan_unlisted_applications() -> None:
         status_box.empty()
 
     st.session_state[UNLISTED_KEY] = classified
+    st.session_state[UNLISTED_ERRORS_KEY] = errors
     st.session_state[LAST_SYNC_KEY] = _now_label()
 
 
@@ -518,30 +549,15 @@ def _render_message(msg: dict) -> None:
     st.divider()
 
 
-def _company_already_tracked(company: str) -> bool:
-    """True if `company` already appears in Saved or Applied Positions
-    (case-insensitive). The opportunities Gmail query already excludes
-    known companies by name (see build_new_opportunities_query), but this
-    is the backstop for an extracted name that doesn't match it exactly,
-    or an opportunities list that's gone stale in session state."""
-    company = (company or "").strip().lower()
-    if not company:
-        return False
-    tracked = (storage.load_saved(), storage.load_applied())
-    return any((r.get("company") or "").strip().lower() == company for records in tracked for r in records)
-
-
 def _application_already_tracked(company: str, title: str) -> bool:
     """True if this company+title is already in Saved or Applied Positions
     (case-insensitive). Deliberately keyed on company+title, not company
-    alone like _company_already_tracked - that company-only check is right
-    for a job-alert opportunity (if you're already pursuing a company at
-    all, a new alert for it isn't worth re-saving), but wrong here: an
-    application-confirmation email is itself proof a specific job was
-    applied to, and a company having some other role Saved or Applied
-    doesn't mean *this* role is tracked (observed live: a company had one
-    role Saved, and a separate application-confirmation email for an
-    unrelated role was silently dropped as "already tracked").
+    alone - a company-only check is wrong here: an application-confirmation
+    email is itself proof a specific job was applied to, and a company
+    having some other role Saved or Applied doesn't mean *this* role is
+    tracked (observed live: a company had one role Saved, and a separate
+    application-confirmation email for an unrelated role was silently
+    dropped as "already tracked").
 
     Falls back to the company-only check when `title` is blank - a
     referral or confirmation email's subject+snippet doesn't always name a
@@ -550,18 +566,26 @@ def _application_already_tracked(company: str, title: str) -> bool:
     "different role, so untracked" is the wrong direction to guess: it
     would resurface an already-tracked application as new on every scan
     rather than, at worst, miss a second real application to that company
-    that happens to also arrive title-less."""
-    company = (company or "").strip().lower()
-    title = (title or "").strip().lower()
-    if not company:
+    that happens to also arrive title-less.
+
+    Normalizes company/title the same way JobIdentityMatcher.identity_key
+    does (whitespace-collapsed, not just strip+lower), so this scan-time
+    pre-filter and ingest_tracked_record's own write-time check agree on
+    what counts as "the same" company/title - deliberately scoped to
+    Saved/Applied only, same as that write-time check, since a posting
+    only sitting in Matching Jobs isn't a reason to hide this email; see
+    JobIngestionService.ingest_tracked_record's own docstring for why."""
+    identity_key = _ingestion_service.identity_matcher.identity_key
+    company_norm, title_norm = identity_key({"company": company, "title": title})
+    if not company_norm:
         return False
     tracked = (storage.load_saved(), storage.load_applied())
-    company_records = [r for records in tracked for r in records if (r.get("company") or "").strip().lower() == company]
+    company_records = [r for records in tracked for r in records if identity_key(r)[0] == company_norm]
     if not company_records:
         return False
-    if not title:
+    if not title_norm:
         return True
-    return any((r.get("title") or "").strip().lower() == title for r in company_records)
+    return any(identity_key(r)[1] == title_norm for r in company_records)
 
 
 def _fetch_description(link: str) -> str:
@@ -624,14 +648,23 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     do that.
 
     Returns (company, was_added) - was_added is False, and nothing is
-    written, when the company is already tracked in Saved or Applied
-    Positions."""
+    written, in two distinct cases: this exact posting is already tracked
+    (by link, or by company+title when either side has no link - via
+    JobIdentityMatcher.find_tracked, which this duplicate check goes
+    through; never merely because the *company* is already tracked
+    elsewhere, so a distinct second role at an already-tracked company must
+    still be added), or extraction found no usable company at all. Note
+    this module's other, status-lookup call sites (_analyze_company,
+    _apply_suggestion, _render_manual_status_control) still go through
+    storage.find_record_index instead, called there with company only (no
+    title argument) - a plainer, company-only rule, ambiguous (returns
+    None) whenever more than one Applied record shares that company.
+    JobIdentityMatcher is not yet the sole identity check in this file.
+    Callers tell the two apart via the session-state action this
+    method records ("skipped" vs "invalid"), not via `company`, which is
+    returned either way."""
     fields = job_extract.extract_opportunity_fields(msg["subject"], msg["snippet"])
     company = fields["company"]
-
-    if _company_already_tracked(company):
-        st.session_state.setdefault(OPPORTUNITY_ACTIONS_KEY, {})[msg["id"]] = "skipped"
-        return company, False
 
     try:
         # Best-effort - a failure here (auth, API, or an unexpected shape
@@ -645,19 +678,28 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     if description:
         fields = _refine_fields_from_description(fields, description)
 
-    records = storage.load_saved()
-    records.append({
+    candidate = {
         "company": fields["company"],
         "title": fields["title"],
         "link": link,
         "location": fields["location"],
         "salary": fields["salary"],
-        "posting_status": storage.POSTING_STATUS_OPEN,
-        "date_saved": dt.date.today().isoformat(),
         "notes": f"From job-alert email: {msg['subject']}",
         "description": description,
-    })
-    storage.save_saved(records)
+    }
+    result = _ingestion_service.ingest_tracked_record(
+        candidate, "saved", _ingestion_service.validator.build_saved_record
+    )
+    if not result["added"]:
+        # "invalid" (no usable company - extraction missed it) and
+        # "already_tracked" are different outcomes and must not share a
+        # caption: the first means nothing anywhere is tracking this
+        # posting, the second means it already is.
+        action = "invalid" if result["reason"] == "invalid" else "skipped"
+        st.session_state.setdefault(OPPORTUNITY_ACTIONS_KEY, {})[msg["id"]] = action
+        if result["already_tracked_in"]:
+            st.session_state.setdefault(OPPORTUNITY_TRACKED_IN_KEY, {})[msg["id"]] = result["already_tracked_in"]
+        return fields["company"], False
     st.session_state.setdefault(OPPORTUNITY_ACTIONS_KEY, {})[msg["id"]] = "added"
     if fields.get("unverified"):
         st.session_state.setdefault(OPPORTUNITY_UNVERIFIED_KEY, {})[msg["id"]] = fields["unverified"]
@@ -670,7 +712,8 @@ def _add_all_opportunities(opportunities: list[dict]) -> None:
     each one individually."""
     pending = [
         msg for msg in opportunities
-        if st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"]) not in ("added", "dismissed", "skipped")
+        if st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"])
+        not in ("added", "dismissed", "skipped", "invalid")
     ]
     if not pending:
         return
@@ -680,6 +723,7 @@ def _add_all_opportunities(opportunities: list[dict]) -> None:
     errors = []
     added_count = 0
     skipped_count = 0
+    invalid_count = 0
     for n, msg in enumerate(pending):
         status_box.text(f"Adding {msg['subject']}...")
         try:
@@ -687,8 +731,12 @@ def _add_all_opportunities(opportunities: list[dict]) -> None:
         except ollama_client.OllamaError as exc:
             errors.append(f"{msg['subject']}: {exc}")
         else:
-            added_count += added
-            skipped_count += not added
+            if added:
+                added_count += 1
+            elif st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"]) == "invalid":
+                invalid_count += 1
+            else:
+                skipped_count += 1
         progress.progress((n + 1) / len(pending))
     progress.empty()
     status_box.empty()
@@ -698,8 +746,11 @@ def _add_all_opportunities(opportunities: list[dict]) -> None:
     if added_count:
         st.success(f"Added {added_count} of {len(pending)} job alert(s) to Saved Positions.")
     if skipped_count:
-        plural = "y" if skipped_count == 1 else "ies"
-        st.info(f"Skipped {skipped_count} already-tracked compan{plural}.")
+        plural = "" if skipped_count == 1 else "s"
+        st.info(f"Skipped {skipped_count} already-tracked job alert{plural}.")
+    if invalid_count:
+        plural = "" if invalid_count == 1 else "s"
+        st.info(f"Couldn't identify a company for {invalid_count} job alert{plural} - not added.")
     st.rerun()
 
 
@@ -717,7 +768,11 @@ def _render_opportunity(msg: dict) -> None:
             st.caption("Added to Saved Positions.")
         return
     if action == "skipped":
-        st.caption("Already tracked in Saved or Applied Positions - not added again.")
+        tracked_in = st.session_state.get(OPPORTUNITY_TRACKED_IN_KEY, {}).get(msg["id"])
+        st.caption(_already_tracked_warning("This company", {"already_tracked_in": tracked_in}))
+        return
+    if action == "invalid":
+        st.caption("Couldn't identify a company for this posting - not added.")
         return
     if action == "dismissed":
         st.caption("Dismissed.")
@@ -733,10 +788,19 @@ def _render_opportunity(msg: dict) -> None:
             except ollama_client.OllamaError as exc:
                 st.error(str(exc))
             else:
+                # The session-state action set inside _add_opportunity_as_
+                # saved (above) is the real record of what happened -
+                # read it back instead of guessing from `added` alone, so
+                # this transient message agrees with the persisted caption
+                # above rather than collapsing "invalid" into "already
+                # tracked" the same way the bug this fixed did.
                 if added:
                     st.success(f"Added {company or 'position'} to Saved Positions.")
+                elif st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"]) == "invalid":
+                    st.info("Couldn't identify a company for this posting - not added.")
                 else:
-                    st.info(f"{company or 'This company'} is already tracked - not added again.")
+                    tracked_in = st.session_state.get(OPPORTUNITY_TRACKED_IN_KEY, {}).get(msg["id"])
+                    st.info(_already_tracked_warning(company or "This company", {"already_tracked_in": tracked_in}))
                 st.rerun()
     with dismiss_col:
         if st.button("Dismiss", key=f"dismiss_opportunity_{msg['id']}"):
@@ -744,13 +808,15 @@ def _render_opportunity(msg: dict) -> None:
             st.rerun()
 
 
-def _add_unlisted_as_applied(item: dict) -> None:
+def _add_unlisted_as_applied(item: dict) -> bool:
     """Add an untracked application straight into Applied Positions - unlike
     a job-alert opportunity (not yet applied to), this email is itself
     confirmation the application was already sent. Best-effort fetches the
     job posting link out of the message body (see
     gmail_client.get_message_link); falls back to an empty link if that
-    fails or finds nothing."""
+    fails or finds nothing. Returns whether it was actually added - False
+    when _application_already_tracked's screen at scan time has gone stale
+    (another path tracked the same company+title since)."""
     msg, fields = item["msg"], item["fields"]
     try:
         # Best-effort, same as _add_opportunity_as_saved - never block
@@ -758,9 +824,8 @@ def _add_unlisted_as_applied(item: dict) -> None:
         link = gmail_client.get_message_link(msg["id"], company=fields["company"], title=fields["title"])
     except Exception:
         link = ""
-    records = storage.load_applied()
     today = dt.date.today().isoformat()
-    records.append({
+    candidate = {
         "company": fields["company"],
         "title": fields["title"],
         "link": link,
@@ -771,9 +836,19 @@ def _add_unlisted_as_applied(item: dict) -> None:
         "status": "Applied",
         "notes": f"From job-application email: {msg['subject']}",
         "description": _fetch_description(link),
-    })
-    storage.save_applied(records)
-    st.session_state.setdefault(UNLISTED_ACTIONS_KEY, {})[msg["id"]] = "added"
+    }
+    result = _ingestion_service.ingest_tracked_record(
+        candidate, "applied", _ingestion_service.validator.build_applied_record
+    )
+    if result["added"]:
+        action = "added"
+    elif result["reason"] == "invalid":
+        action = "invalid"
+    else:
+        action = "skipped"
+        st.session_state.setdefault(UNLISTED_TRACKED_IN_KEY, {})[msg["id"]] = result["already_tracked_in"]
+    st.session_state.setdefault(UNLISTED_ACTIONS_KEY, {})[msg["id"]] = action
+    return result["added"]
 
 
 def _render_unlisted_application(item: dict) -> None:
@@ -792,13 +867,26 @@ def _render_unlisted_application(item: dict) -> None:
     if action == "dismissed":
         st.caption("Dismissed.")
         return
+    if action == "skipped":
+        tracked_in = st.session_state.get(UNLISTED_TRACKED_IN_KEY, {}).get(msg["id"])
+        st.caption(_already_tracked_warning(fields["company"], {"already_tracked_in": tracked_in}))
+        return
+    if action == "invalid":
+        st.caption("Couldn't identify a company for this application - not added.")
+        return
 
     st.caption(f"Looks like an application to **{fields['company']}** that isn't tracked here yet.")
     add_col, dismiss_col = st.columns(2)
     with add_col:
         if st.button("Add to Applied Positions", key=f"add_unlisted_{msg['id']}"):
-            _add_unlisted_as_applied(item)
-            st.success(f"Added {fields['company']} to Applied Positions.")
+            added = _add_unlisted_as_applied(item)
+            if added:
+                st.success(f"Added {fields['company']} to Applied Positions.")
+            elif st.session_state.get(UNLISTED_ACTIONS_KEY, {}).get(msg["id"]) == "invalid":
+                st.info("Couldn't identify a company for this application - not added.")
+            else:
+                tracked_in = st.session_state.get(UNLISTED_TRACKED_IN_KEY, {}).get(msg["id"])
+                st.info(_already_tracked_warning(fields["company"], {"already_tracked_in": tracked_in}))
             st.rerun()
     with dismiss_col:
         if st.button("Dismiss", key=f"dismiss_unlisted_{msg['id']}"):
@@ -871,18 +959,21 @@ def render() -> None:
         st.info(f"{len(opportunities)} new job-alert email(s) found below.")
 
     unlisted = st.session_state.get(UNLISTED_KEY)
+    for error in st.session_state.get(UNLISTED_ERRORS_KEY, []):
+        st.warning(error)
     if isinstance(unlisted, Exception):
         st.error(str(unlisted))
     elif isinstance(unlisted, list):
         pending_unlisted = [
             item for item in unlisted
-            if st.session_state.get(UNLISTED_ACTIONS_KEY, {}).get(item["msg"]["id"]) not in ("added", "dismissed")
+            if st.session_state.get(UNLISTED_ACTIONS_KEY, {}).get(item["msg"]["id"])
+            not in ("added", "dismissed", "skipped", "invalid")
         ]
         st.subheader(f"Untracked applications ({len(pending_unlisted)})")
         if not unlisted:
             st.caption("No untracked application emails found.")
         elif not pending_unlisted:
-            st.caption("All clear - every match here has been added or dismissed.")
+            st.caption("All clear - every match here has been added, dismissed, or already tracked.")
         else:
             st.caption("Application emails for companies not yet in Saved or Applied Positions.")
             for item in unlisted:
@@ -954,7 +1045,7 @@ def render() -> None:
             pending_opportunities = [
                 msg for msg in opportunities
                 if st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"])
-                not in ("added", "dismissed", "skipped")
+                not in ("added", "dismissed", "skipped", "invalid")
             ]
             if pending_opportunities and st.button(
                 f"Save all as Saved Positions (Ollama {job_extract.DEFAULT_MODEL})", key="add_all_opportunities_btn"

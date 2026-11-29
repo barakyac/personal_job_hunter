@@ -11,11 +11,14 @@ from datetime import date
 import streamlit as st
 
 from src import applied_view, board_view, layout, storage
+from src.job_ingestion_services import JobIngestionService
+
+_ALREADY_TRACKED_BUCKETS = {"saved": "Saved Jobs", "applied": "Applied Positions"}
+_ingestion_service = JobIngestionService()
 
 
-def _create_application(company: str, title: str, link: str, location: str, date_applied, status: str) -> None:
-    records = storage.load_applied()
-    records.append({
+def _create_application(company: str, title: str, link: str, location: str, date_applied, status: str) -> dict:
+    candidate = {
         "company": company.strip(),
         "title": title.strip(),
         "link": link.strip(),
@@ -24,8 +27,20 @@ def _create_application(company: str, title: str, link: str, location: str, date
         "date_applied": date_applied.isoformat(),
         "status": status,
         "notes": "",
-    })
-    storage.save_applied(records)
+    }
+    return _ingestion_service.ingest_tracked_record(
+        candidate, "applied", _ingestion_service.validator.build_applied_record
+    )
+
+
+def _already_tracked_warning(company: str, result: dict) -> str:
+    if result["already_tracked_in"] == "saved":
+        return (
+            f"{company} is already tracked in Saved Jobs - not added again. "
+            "Use \"Mark applied\" on its Saved Jobs row instead of adding a new entry here."
+        )
+    bucket = _ALREADY_TRACKED_BUCKETS.get(result["already_tracked_in"], "already tracked")
+    return f"{company} is already tracked in {bucket} - not added again."
 
 
 @st.dialog("Add application")
@@ -41,9 +56,14 @@ def _add_application_dialog() -> None:
         if not company.strip():
             st.error("Company is required.")
             return
-        _create_application(company, title, link, location, date_applied, status)
-        st.success(f"Added {company.strip()}.")
-        st.rerun()
+        result = _create_application(company, title, link, location, date_applied, status)
+        if result["added"]:
+            st.success(f"Added {company.strip()}.")
+            st.rerun()
+        elif result["reason"] == "invalid":
+            st.error("Company is required.")
+        else:
+            st.warning(_already_tracked_warning(company.strip(), result))
 
 
 _OUTCOME_FILTERS = {

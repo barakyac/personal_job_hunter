@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import pytest
 
@@ -340,9 +341,9 @@ def test_add_candidates_appends_new_with_defaults():
     # No resume is configured in this test, so the auto-score pass that
     # add_candidates now runs on every newly added, not-yet-scored match
     # short-circuits with this one message instead of calling Ollama.
-    # MATCH_SOURCE_GOOGLE (SerpAPI) is never opened before being added -
-    # see test_add_candidates_stamps_open_only_for_a_verified_source below
-    # for the one source where "confirmed open" is actually true.
+    # No source (not even MATCH_SOURCE_LINKEDIN/GOOGLE_CLAUDE) implies
+    # Open on its own any more - see test_add_candidates_never_infers_
+    # open_from_source_alone below.
     counts = job_matching.add_candidates([_job()], storage.MATCH_SOURCE_GOOGLE)
     assert counts == {
         "added": 1, "already_tracked": 0, "filtered": 0, "invalid": 0,
@@ -362,16 +363,31 @@ def test_add_candidates_appends_new_with_defaults():
     assert not record["posting_checked_at"]
 
 
-def test_add_candidates_stamps_open_only_for_a_verified_source():
-    # The find-matching-jobs skill (Claude in Chrome) is the only path that
-    # actually opens a posting and confirms it's still accepting
-    # applications before adding it - see .claude/skills/find-matching-jobs
-    # step 7. Only its two sources get a real "confirmed open" default.
+def test_add_candidates_never_infers_open_from_source_alone():
+    # Regression guard: MATCH_SOURCE_LINKEDIN/GOOGLE_CLAUDE used to get an
+    # automatic "confirmed open" default on the theory that the find-
+    # matching-jobs skill (Claude in Chrome) always checks the posting
+    # first - see .claude/skills/find-matching-jobs step 7/9. But nothing
+    # in the candidate itself proved that happened for *this* posting, so
+    # a source label alone must never imply Open any more; the skill now
+    # sets posting_status/posting_checked_at explicitly once it's actually
+    # checked (see the next test), and everything else defaults to Unknown.
     counts = job_matching.add_candidates([_job()], storage.MATCH_SOURCE_LINKEDIN)
     assert counts["added"] == 1
     [record] = storage.load_matched()
+    assert record["posting_status"] == storage.POSTING_STATUS_UNKNOWN
+    assert not record["posting_checked_at"]
+
+
+def test_add_candidates_respects_an_explicit_open_confirmation():
+    counts = job_matching.add_candidates(
+        [_job(posting_status=storage.POSTING_STATUS_OPEN, posting_checked_at="2026-11-26")],
+        storage.MATCH_SOURCE_LINKEDIN,
+    )
+    assert counts["added"] == 1
+    [record] = storage.load_matched()
     assert record["posting_status"] == storage.POSTING_STATUS_OPEN
-    assert record["posting_checked_at"]
+    assert record["posting_checked_at"] == "2026-11-26"
 
 
 def test_add_candidates_leaves_an_explicit_posting_status_alone():
@@ -501,7 +517,9 @@ def test_candidate_with_only_a_company_is_invalid():
 
 def test_save_to_saved_jobs_copies_and_marks_saved():
     job_matching.add_candidates(
-        [_job(fit_score=8, fit_notes="good", source_detail="LinkedIn: picks")], storage.MATCH_SOURCE_LINKEDIN
+        [_job(fit_score=8, fit_notes="good", source_detail="LinkedIn: picks",
+              posting_status=storage.POSTING_STATUS_OPEN)],
+        storage.MATCH_SOURCE_LINKEDIN,
     )
     assert job_matching.save_to_saved_jobs(_job()) is True
 
@@ -658,7 +676,9 @@ def test_update_posting_status_script_updates_matched():
 
 
 def test_update_posting_status_script_unknown_never_overwrites_a_confirmed_status(capsys):
-    job_matching.add_candidates([_job()], storage.MATCH_SOURCE_LINKEDIN)  # stamped Open at add time
+    job_matching.add_candidates(
+        [_job(posting_status=storage.POSTING_STATUS_OPEN)], storage.MATCH_SOURCE_LINKEDIN
+    )  # explicitly confirmed Open at add time
     update_posting_status.main(["matched", "--company", "Acme", "--title", "Backend Engineer", "--result", "unknown"])
     [record] = storage.load_matched()
     assert record["posting_status"] == storage.POSTING_STATUS_OPEN
@@ -1257,6 +1277,30 @@ def test_add_match_script_requires_json_or_company_or_link(capsys):
     with pytest.raises(SystemExit):
         add_match.main(["--source", "google"])
     assert "give --json, or at least --company or --link" in capsys.readouterr().err
+
+
+def test_add_match_script_confirmed_open_stamps_open_with_todays_date():
+    add_match.main(["--source", "linkedin", "--company", "Acme", "--title", "Backend Engineer",
+                     "--link", "https://www.linkedin.com/jobs/view/5/", "--confirmed-open"])
+    [record] = storage.load_matched()
+    assert record["posting_status"] == storage.POSTING_STATUS_OPEN
+    assert record["posting_checked_at"] == date.today().isoformat()
+
+
+def test_add_match_script_without_confirmed_open_defaults_to_unknown():
+    add_match.main(["--source", "linkedin", "--company", "Acme", "--title", "Backend Engineer",
+                     "--link", "https://www.linkedin.com/jobs/view/5/"])
+    [record] = storage.load_matched()
+    assert record["posting_status"] == storage.POSTING_STATUS_UNKNOWN
+    assert not record["posting_checked_at"]
+
+
+def test_add_match_script_rejects_confirmed_open_combined_with_json(tmp_path, capsys):
+    path = tmp_path / "jobs.json"
+    path.write_text(json.dumps([_job()]), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        add_match.main(["--source", "google", "--json", str(path), "--confirmed-open"])
+    assert "only applies to a single job" in capsys.readouterr().err
 
 
 def test_add_match_script_reports_experience_filter_outcomes(tmp_path, capsys):

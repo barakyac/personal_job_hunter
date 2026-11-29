@@ -111,19 +111,23 @@ filters and fit scoring.
    why if they ask.
 9. **Write them to a file** at `data/agent/matches_<source>.json`. It holds a
    list of `{company, title, link, location, salary, description,
-   source_detail}`. `source_detail` says where you found it, for example
-   `LinkedIn: Notification - Senior Backend Engineer at Volumez and 5 other
-   recommendations`, `LinkedIn: Top job picks for you`, or
-   `Google: "backend engineer jobs tel aviv"`.
+   source_detail, posting_status, posting_checked_at}`. `source_detail` says
+   where you found it, for example `LinkedIn: Notification - Senior Backend
+   Engineer at Volumez and 5 other recommendations`, `LinkedIn: Top job
+   picks for you`, or `Google: "backend engineer jobs tel aviv"`.
    Use canonical links like `https://www.linkedin.com/jobs/view/<id>/`.
+   Set `posting_status` to `"Open for applications"` and `posting_checked_at`
+   to today's date on every job here - you only ever reach here having just
+   confirmed it was open in step 8, and that's the only thing that makes
+   it Open: `add_match.py` never infers it from `--source` or from being in
+   this file at all, so a job you add without these two keys is stored as
+   Unknown.
 10. **Add them:**
    ```bash
    python scripts/add_match.py --source linkedin --json data/agent/matches_linkedin.json
    python scripts/add_match.py --source google   --json data/agent/matches_google.json
    ```
-   This stamps each new match `posting_status: "Open for applications"`
-   with today as `posting_checked_at` - you only ever reach here having just
-   confirmed it was open in step 8. If an experience filter is configured,
+   If an experience filter is configured,
    it also applies it here: a posting whose required years falls outside
    the configured bounds is skipped (reported as `experience_filtered`),
    and one whose required years couldn't be determined at all is *also*

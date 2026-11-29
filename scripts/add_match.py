@@ -7,14 +7,19 @@ One job:
 
     python scripts/add_match.py --source linkedin --company Acme --title "Backend Engineer" \
         --link https://www.linkedin.com/jobs/view/123/ --location "Tel Aviv" \
-        --description "Full job description..." --detail "LinkedIn: Top job picks for you"
+        --description "Full job description..." --detail "LinkedIn: Top job picks for you" \
+        --confirmed-open
 
 Many at once, from a JSON file holding a list of objects with the same keys
-(company, title, link, location, salary, description, source_detail):
+(company, title, link, location, salary, description, source_detail), plus
+an optional posting_status/posting_checked_at on any object you've already
+opened and confirmed yourself - nothing here infers "open" from --source
+alone, so a posting with neither key defaults to Unknown:
 
     python scripts/add_match.py --source google --json data/agent/matches.json
 """
 import argparse
+import datetime as dt
 import json
 import sys
 from pathlib import Path
@@ -40,7 +45,18 @@ def main(argv: list[str] | None = None) -> dict:
     parser.add_argument("--salary", default="")
     parser.add_argument("--description", default="")
     parser.add_argument("--detail", default="", help="where it was found, e.g. a search query")
+    parser.add_argument(
+        "--confirmed-open", action="store_true",
+        help="you personally opened this single --company/--link job and confirmed it's still accepting "
+             "applications - stamps it Open with today's date. Without this, it's Unknown (never inferred "
+             "from --source). Only applies to a single job given via --company/--link, not --json - set "
+             "posting_status/posting_checked_at directly on whichever JSON objects you've confirmed instead.",
+    )
     args = parser.parse_args(argv)
+
+    if args.confirmed_open and args.json:
+        parser.error("--confirmed-open only applies to a single job via --company/--link, not --json - set "
+                     "posting_status/posting_checked_at directly on the JSON objects you've confirmed instead")
 
     if args.json:
         try:
@@ -54,6 +70,9 @@ def main(argv: list[str] | None = None) -> dict:
             "company": args.company, "title": args.title, "link": args.link, "location": args.location,
             "salary": args.salary, "description": args.description, "source_detail": args.detail,
         }]
+        if args.confirmed_open:
+            jobs[0]["posting_status"] = storage.POSTING_STATUS_OPEN
+            jobs[0]["posting_checked_at"] = dt.date.today().isoformat()
     else:
         parser.error("give --json, or at least --company or --link")
 

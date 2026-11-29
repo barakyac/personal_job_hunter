@@ -44,6 +44,42 @@ def test_create_application_writes_the_record():
     assert applied[0]["date_applied"] == "2026-01-02"
 
 
+def test_create_application_skips_a_duplicate_already_saved_without_duplicating():
+    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "https://acme.example/1"}])
+
+    from datetime import date
+
+    from src import applications_view
+
+    result = applications_view._create_application(
+        "Acme", "Backend", "https://acme.example/1", "Remote", date(2026, 1, 2), "Applied"
+    )
+
+    assert result == {"added": False, "reason": "already_tracked", "already_tracked_in": "saved"}
+    assert storage.load_applied() == []
+
+
+def test_already_tracked_warning_points_to_mark_applied_for_a_saved_duplicate():
+    # Regression guard: logging an application for a job already in Saved
+    # Jobs used to just say "already tracked" with no way forward - this
+    # case now points at the actual next step instead of a dead end.
+    from src import applications_view
+
+    message = applications_view._already_tracked_warning("Acme", {"already_tracked_in": "saved"})
+
+    assert "Saved Jobs" in message
+    assert "Mark applied" in message
+
+
+def test_already_tracked_warning_names_the_bucket_for_an_applied_duplicate():
+    from src import applications_view
+
+    message = applications_view._already_tracked_warning("Acme", {"already_tracked_in": "applied"})
+
+    assert "Applied Positions" in message
+    assert "Mark applied" not in message
+
+
 def test_table_view_shows_the_bulk_editor():
     storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
 
