@@ -248,7 +248,7 @@ def _scan_applications(companies: list[str]) -> None:
         for company in companies:
             query = gmail_client.build_company_query(company)
             try:
-                results[company] = gmail_client.search_messages(query, service=service)
+                results[company] = gmail_client.search_messages(query, service=service, max_results=15)
             except gmail_client.GmailError as exc:
                 results[company] = exc
         st.session_state[SCAN_RESULTS_KEY] = results

@@ -542,6 +542,129 @@ def test_search_messages_parses_results_and_flags_rejections():
     assert messages[1]["looks_like_rejection"] is True
 
 
+class _FakeExecutableByKey:
+    def __init__(self, responses, key):
+        self._responses = responses
+        self._key = key
+
+    def execute(self):
+        return self._responses[self._key]
+
+
+class _FakeMessagesResourceByFormat:
+    """Like _FakeMessagesResource, but keyed by (id, format) so a test can
+    give the metadata response and the full-body response for the same
+    message id different content - needed to exercise
+    search_messages's full-body rejection recheck, which fetches the same
+    id twice (once format="metadata", once format="full") only when the
+    first fetch's snippet doesn't already look like a rejection."""
+
+    def __init__(self, list_response, get_responses):
+        self._list_response = list_response
+        self._get_responses = get_responses
+        self.get_calls: list[tuple[str, str | None]] = []
+
+    def list(self, **kwargs):
+        return _FakeExecutable(self._list_response)
+
+    def get(self, **kwargs):
+        key = (kwargs["id"], kwargs.get("format"))
+        self.get_calls.append(key)
+        return _FakeExecutableByKey(self._get_responses, key)
+
+
+class _FakeServiceByFormat:
+    def __init__(self, list_response, get_responses):
+        self.messages_resource = _FakeMessagesResourceByFormat(list_response, get_responses)
+
+    def users(self):
+        return self
+
+    def messages(self):
+        return self.messages_resource
+
+
+def test_search_messages_rechecks_full_body_when_snippet_misses_a_rejection():
+    """Regression for the real Koda.security rejection email: Gmail's
+    snippet cut off right before the only phrase ("...with other
+    candidates...") that would have matched a keyword, so subject+snippet
+    alone read as a plain thank-you note. The full-body recheck must catch
+    it."""
+    metadata_msg = {
+        "id": "1",
+        "threadId": "t1",
+        "snippet": "Hi Barak, thank you for the time you invested in our selection process. After weighing",
+        "payload": {
+            "headers": [
+                {"name": "Subject", "value": "Founding Engineer Application Update"},
+                {"name": "From", "value": "neta@koda.security"},
+                {"name": "Date", "value": "Mon, 30 Nov 2026 09:18:17 +0000"},
+            ]
+        },
+    }
+    full_msg = {
+        "id": "1",
+        "payload": {
+            "mimeType": "text/plain",
+            "body": {"data": _b64("...we have decided to move forward with other candidates...")},
+        },
+    }
+    get_responses = {("1", "metadata"): metadata_msg, ("1", "full"): full_msg}
+    service = _FakeServiceByFormat({"messages": [{"id": "1"}]}, get_responses)
+
+    messages = gmail_client.search_messages('"Koda.security"', service=service)
+
+    assert messages[0]["looks_like_rejection"] is True
+    assert messages[0]["snippet"] == metadata_msg["snippet"]  # the full body is never surfaced
+
+
+def test_search_messages_skips_full_body_fetch_when_snippet_already_flags_rejection():
+    """The full-body recheck only exists to catch what the snippet misses -
+    a message the snippet already flags shouldn't pay for a second API
+    call."""
+    metadata_msg = {
+        "id": "2",
+        "threadId": "t2",
+        "snippet": "Unfortunately, we will not be moving forward.",
+        "payload": {
+            "headers": [
+                {"name": "Subject", "value": "Update"},
+                {"name": "From", "value": "hr@acme.com"},
+                {"name": "Date", "value": "Tue, 2 Jan 2026 10:00:00"},
+            ]
+        },
+    }
+    service = _FakeServiceByFormat({"messages": [{"id": "2"}]}, {("2", "metadata"): metadata_msg})
+
+    messages = gmail_client.search_messages('"Acme"', service=service)
+
+    assert messages[0]["looks_like_rejection"] is True
+    assert ("2", "full") not in service.messages_resource.get_calls
+
+
+def test_search_messages_full_body_recheck_failure_falls_back_to_snippet_result():
+    """A best-effort double-check failing (quota, network) shouldn't fail
+    the whole scan - it should just leave the snippet-based result as is."""
+    metadata_msg = {
+        "id": "3",
+        "threadId": "t3",
+        "snippet": "Looking forward to the next steps!",
+        "payload": {
+            "headers": [
+                {"name": "Subject", "value": "Update"},
+                {"name": "From", "value": "hr@acme.com"},
+                {"name": "Date", "value": "Wed, 3 Jan 2026 10:00:00"},
+            ]
+        },
+    }
+    # No ("3", "full") entry, so the recheck fetch raises KeyError on execute().
+    service = _FakeServiceByFormat({"messages": [{"id": "3"}]}, {("3", "metadata"): metadata_msg})
+
+    messages = gmail_client.search_messages('"Acme"', service=service)
+
+    assert messages[0]["looks_like_rejection"] is False
+
+
 def test_search_messages_no_results():
     service = _FakeService({"messages": []}, {})
 

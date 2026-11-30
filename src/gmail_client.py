@@ -637,14 +637,15 @@ def _best_job_link(body_text: str, company: str = "", title: str = "") -> str:
 
 
 def get_message_link(msg_id: str, service=None, company: str = "", title: str = "") -> str:
-    """Fetch one message's full body - the only call in this module that
-    does - purely to pull out its job-posting URL (see _best_job_link for
-    how). The decoded body text is discarded immediately after and never
-    stored or surfaced; only the extracted link is returned (or "" if none
-    is found/safe to guess). Call this only for a message the user has
-    chosen to add as a Saved/Applied position, never during search/
-    listing, which stays metadata+snippet only. `company`/`title`, when
-    given, disambiguate a multi-job digest email."""
+    """Fetch one message's full body purely to pull out its job-posting URL
+    (see _best_job_link for how). The decoded body text is discarded
+    immediately after and never stored or surfaced; only the extracted link
+    is returned (or "" if none is found/safe to guess). Call this only for a
+    message the user has chosen to add as a Saved/Applied position, never
+    during search/listing, which stays metadata+snippet only (search_messages
+    makes its own, separate full-body fetch for the rejection check - see
+    its docstring - but likewise never stores or surfaces that body text).
+    `company`/`title`, when given, disambiguate a multi-job digest email."""
     service = service or get_service()
     try:
         msg = service.users().messages().get(userId="me", id=msg_id, format="full").execute()
@@ -653,9 +654,36 @@ def get_message_link(msg_id: str, service=None, company: str = "", title: str = 
     return _best_job_link(_extract_body_text(msg.get("payload", {})), company, title)
 
 
+def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> bool | None:
+    """looks_like_rejection on subject+snippet alone can miss a real
+    rejection: Gmail's snippet is a ~200-char preview, and the one real
+    rejection email seen live so far opens with a paragraph of thank-you
+    pleasantries, with the only matching phrase ("...with other
+    candidates...") sitting past that cutoff. Missing a rejection is the
+    single worst failure mode here (see mail_analysis.analyze_company_mail),
+    so when the cheap snippet check comes back negative, this re-checks
+    against the message's actual full body instead of trusting the
+    truncated preview. The decoded body is used for this one boolean and
+    discarded immediately after - never stored or returned - the same
+    guarantee get_message_link makes for the body text it reads.
+    Returns None (meaning: keep whatever the snippet already said) if the
+    extra fetch itself fails, rather than failing the whole scan over a
+    best-effort double-check."""
+    try:
+        full = service.users().messages().get(userId="me", id=msg_id, format="full").execute()
+    except Exception:
+        return None
+    body_text = _extract_body_text(full.get("payload", {}))
+    return looks_like_rejection(f"{subject} {body_text}")
+
+
 def search_messages(query: str, service=None, max_results: int = 5) -> list[dict]:
-    """Read-only search: returns subject/sender/date/snippet for each match.
-    Never fetches or exposes the full message body."""
+    """Read-only search: returns subject/sender/date/snippet for each
+    match. Doesn't store or surface the full message body - but a message
+    whose subject+snippet doesn't already look like a rejection gets one
+    extra, discarded-after-use full-body fetch to confirm that (see
+    _recheck_rejection_against_full_body); everything else about the
+    result (snippet, etc.) stays metadata-only."""
     if not query.strip():
         return []
     service = service or get_service()
@@ -685,5 +713,10 @@ def search_messages(query: str, service=None, max_results: int = 5) -> list[dict
             )
         except Exception as exc:
             raise GmailError(f"Could not read message {item['id']}: {exc}") from exc
-        messages.append(_parse_message(msg))
+        parsed = _parse_message(msg)
+        if not parsed["looks_like_rejection"]:
+            confirmed = _recheck_rejection_against_full_body(parsed["id"], parsed["subject"], service)
+            if confirmed is not None:
+                parsed["looks_like_rejection"] = confirmed
+        messages.append(parsed)
     return messages

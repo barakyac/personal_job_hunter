@@ -359,6 +359,37 @@ def test_rescan_applications_button_triggers_another_scan(monkeypatch):
     assert call_count["acme"] == 2
 
 
+def test_per_company_scan_requests_more_than_the_search_default(monkeypatch):
+    """gmail_client.search_messages defaults max_results to 5 - fine for the
+    opportunities/unlisted scans, which pass their own higher limit
+    explicitly, but the per-company scan used to call it with no override at
+    all and silently inherit that default. A company with a long interview
+    thread (calendar invites, recap emails, a status update) can easily have
+    more than 5 matching messages; losing the oldest ones meant
+    analyze_company_mail never saw them. Regression for that silent cap."""
+    _connect()
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+
+    seen_max_results = {}
+
+    def fake_search(query, service=None, max_results=5):
+        if query.startswith('subject:"Acme"'):
+            seen_max_results["acme"] = max_results
+        return []
+
+    monkeypatch.setattr(gmail_client, "search_messages", fake_search)
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert seen_max_results["acme"] > 5
+
+
 def test_new_opportunities_section_auto_scans_and_shows_alert_banner(monkeypatch):
     _connect()
     from src import mail_view
