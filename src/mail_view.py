@@ -376,9 +376,10 @@ def _analyze_company(company: str, messages: list[dict]) -> None:
         return
 
     current_status = applied[index].get("status") or "Applied"
+    applied_on = applied[index].get("date_applied") or ""
     with st.spinner(f"Asking Ollama about {company}..."):
         try:
-            suggestion = mail_analysis.analyze_company_mail(company, current_status, messages)
+            suggestion = mail_analysis.analyze_company_mail(company, current_status, messages, applied_on=applied_on)
         except ollama_client.OllamaError as exc:
             suggestion = {"action": "none", "error": str(exc), "blocking": False}
     suggestion["current_status"] = current_status

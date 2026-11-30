@@ -188,6 +188,39 @@ def test_analyze_company_mail_catches_rejection_via_keyword_heuristic_without_ca
     assert result["candidates"] == [{"new_status": "Rejected", "reason": result["reason"]}]
 
 
+def test_analyze_company_mail_ignores_a_rejection_from_before_this_application(monkeypatch):
+    """Regression for a live case: a company name matches by subject alone
+    (see gmail_client.build_company_query), with no per-round scoping, so a
+    rejection email from an earlier, unrelated application to the same
+    company can still turn up in `messages`. Passing this application's own
+    applied_on date must drop that old message before the rejection
+    shortcut ever sees it."""
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        return {"stages": []}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+
+    old_rejection = {**REJECTION_MESSAGE, "date": "Wed, 29 Jan 2025 10:21:06 +0000"}
+    result = mail_analysis.analyze_company_mail("PAPAYA", "Applied", [old_rejection], applied_on="2026-11-30")
+
+    assert result["action"] == "none"
+
+
+def test_analyze_company_mail_still_catches_a_rejection_dated_on_the_applied_on_date(monkeypatch):
+    def fail_if_called(system, user, model=ollama_client.DEFAULT_MODEL):
+        raise AssertionError("Ollama should not be called when a rejection is keyword-flagged")
+
+    monkeypatch.setattr(ollama_client, "chat_json", fail_if_called)
+
+    same_day_rejection = {**REJECTION_MESSAGE, "date": "Tue, 20 Oct 2026 10:02:03 +0000"}
+    result = mail_analysis.analyze_company_mail(
+        "PAPAYA", "Applied", [same_day_rejection], applied_on="2026-10-20"
+    )
+
+    assert result["action"] == "update_status"
+    assert result["new_status"] == "Rejected"
+
+
 def test_analyze_company_mail_skips_rejection_shortcut_when_already_in_a_terminal_status(monkeypatch):
     """No point re-flagging a rejection once the application is already
     Rejected/Offer/Withdrawn - falls through to the normal model path."""

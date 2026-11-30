@@ -1,3 +1,6 @@
+from datetime import date
+from email.utils import parsedate_to_datetime
+
 from src import ollama_client, storage
 
 # Classifying a handful of short emails against a fixed list of statuses is
@@ -62,10 +65,40 @@ Respond ONLY with JSON in this exact shape:
 {{"stages": [{{"status": "<one of the possible stages>", "reason": "<one sentence citing what in the emails shows this>"}}]}}"""
 
 
+def _message_date(message: dict) -> date | None:
+    try:
+        return parsedate_to_datetime(message.get("date", "")).date()
+    except Exception:
+        return None
+
+
+def _predates(message: dict, cutoff: date) -> bool:
+    message_date = _message_date(message)
+    return message_date is not None and message_date < cutoff
+
+
 def analyze_company_mail(
-    company: str, current_status: str, messages: list[dict], model: str = DEFAULT_MODEL
+    company: str,
+    current_status: str,
+    messages: list[dict],
+    model: str = DEFAULT_MODEL,
+    applied_on: str = "",
 ) -> dict:
     """Decide whether a company's matched emails show a status change.
+
+    `applied_on` (the application's own date_applied, "YYYY-MM-DD") drops
+    any message dated before this specific application existed, before
+    either check below runs. gmail_client.build_company_query matches by
+    company name alone, with no per-role or per-round scoping - so a
+    second application to the same company (a new role, after an earlier
+    one there was rejected) otherwise pulls that old, unrelated rejection
+    email back up and misreports it as being about the current
+    application (observed live: a Jan-2025 "Frontend Engineer" rejection
+    at Coralogix wrongly flagged a brand-new, same-day "Software Engineer"
+    application there as Rejected too). A message from before this
+    application was submitted cannot be evidence about it, so it's dropped
+    rather than left for either check to misread. Skipped entirely when
+    `applied_on` is empty/unparseable, so older callers/tests keep working.
 
     A rejection is caught first, deterministically, via the same keyword
     heuristic (gmail_client.looks_like_rejection) that already drives the
@@ -100,6 +133,16 @@ def analyze_company_mail(
     anything; the caller decides whether to act on it."""
     if not messages:
         return {"action": "none", "new_status": "", "reason": ""}
+
+    if applied_on:
+        try:
+            cutoff = date.fromisoformat(applied_on)
+        except ValueError:
+            cutoff = None
+        if cutoff:
+            messages = [m for m in messages if not _predates(m, cutoff)]
+        if not messages:
+            return {"action": "none", "new_status": "", "reason": ""}
 
     if current_status not in storage.OUTCOME_STATUSES:
         rejection_msg = next((m for m in messages if m.get("looks_like_rejection")), None)

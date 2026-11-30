@@ -663,7 +663,7 @@ def _connect_with_acme_email(monkeypatch) -> None:
 def test_analyze_button_shows_approve_and_dismiss_for_a_suggested_status_change(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         assert company == "Acme"
         assert current_status == "Applied"
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
@@ -685,7 +685,7 @@ def test_analyze_button_shows_approve_and_dismiss_for_a_suggested_status_change(
 def test_approving_a_suggestion_updates_the_applied_record(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -705,7 +705,7 @@ def test_approving_a_suggestion_updates_the_applied_record(monkeypatch):
 def test_dismissing_a_suggestion_leaves_status_unchanged(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -726,7 +726,7 @@ def test_analyze_shows_a_button_per_candidate_when_ai_finds_multiple_stages(monk
     button per candidate instead of forcing a single pick."""
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         return {
             "action": "update_status",
             "new_status": "Interview",
@@ -755,7 +755,7 @@ def test_analyze_shows_a_button_per_candidate_when_ai_finds_multiple_stages(monk
 def test_approving_one_of_several_candidates_updates_the_applied_record(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         return {
             "action": "update_status",
             "new_status": "Interview",
@@ -784,7 +784,7 @@ def test_approving_one_of_several_candidates_updates_the_applied_record(monkeypa
 def test_analyze_shows_caption_when_ai_finds_no_change(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         return {"action": "none", "new_status": "", "reason": "Just an automated notice."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -801,7 +801,7 @@ def test_analyze_shows_caption_when_ai_finds_no_change(monkeypatch):
 def test_analyze_shows_warning_when_ollama_unreachable(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def raising_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def raising_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         raise ollama_client.OllamaError("Could not reach Ollama")
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", raising_analyze)
@@ -845,7 +845,7 @@ def test_analyze_warns_when_company_has_no_single_matching_record(monkeypatch):
         ),
     )
 
-    def fail_if_called(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fail_if_called(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         raise AssertionError("analyze_company_mail should not be called when the record is ambiguous")
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fail_if_called)
@@ -861,7 +861,7 @@ def test_analyze_warns_when_company_has_no_single_matching_record(monkeypatch):
 def test_approving_a_non_rejected_status_does_not_touch_rejected_from_stage(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         return {"action": "update_status", "new_status": "First Call", "reason": "They scheduled a call."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -905,7 +905,7 @@ def test_approving_a_status_change_off_rejected_clears_rejected_from_stage(monke
         ),
     )
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         assert current_status == "Rejected"
         return {"action": "update_status", "new_status": "Interview", "reason": "They reversed course."}
 
@@ -925,7 +925,7 @@ def test_approving_a_status_change_off_rejected_clears_rejected_from_stage(monke
 def test_rescanning_clears_a_pending_suggestion(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -945,7 +945,7 @@ def test_rescanning_clears_a_pending_suggestion(monkeypatch):
 def test_approving_when_record_vanished_since_analyze_shows_warning_and_writes_nothing(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -1266,7 +1266,7 @@ def test_analyze_all_button_hidden_when_no_matching_emails(monkeypatch):
 def test_analyze_all_analyzes_every_company_and_shows_pending_summary(monkeypatch):
     _connect_with_two_companies(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         if company == "Acme":
             return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
         return {"action": "none", "new_status": "", "reason": "Nothing new."}
@@ -1286,7 +1286,7 @@ def test_analyze_all_analyzes_every_company_and_shows_pending_summary(monkeypatc
 def test_approving_from_the_summary_updates_storage_and_clears_the_summary(monkeypatch):
     _connect_with_two_companies(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
         if company == "Acme":
             return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
         return {"action": "none", "new_status": "", "reason": "Nothing new."}
@@ -1341,7 +1341,7 @@ def test_analyze_all_skips_companies_already_at_a_final_outcome(monkeypatch):
 
     analyzed = []
 
-    def fake_analyze(company, current_status, messages, model=mail_analysis.DEFAULT_MODEL):
+    def fake_analyze(company, current_status, messages, model=mail_analysis.DEFAULT_MODEL, applied_on=""):
         analyzed.append(company)
         return {"action": "none", "new_status": "", "reason": ""}
 
