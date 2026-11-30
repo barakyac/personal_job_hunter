@@ -78,13 +78,23 @@ REJECTION_KEYWORDS = [
 # specific applied company.
 NEW_OPPORTUNITY_FROM_NAMES = ['"LinkedIn Job Alerts"', '"Glassdoor Jobs"']
 
+# Phrases specific to a referral notice ("you've been referred..."), a
+# subset of APPLICATION_RECEIVED_PHRASES - a colleague submitting you isn't
+# the same as you having applied, so mail_view._render_unlisted_application
+# singles these out for an extra confirmation step instead of offering the
+# usual one-click "Add to Applied Positions".
+REFERRAL_PHRASES = [
+    "referred you for an opportunity",
+    "you've been referred",
+    "you have been referred",
+]
+
 # Phrases that show up in an ATS's "we got your application" auto-reply,
 # regardless of which company sent it - used to find applications that
 # were never added to this app at all (as opposed to build_company_query,
-# which only ever looks at companies already tracked here). Also covers a
-# Workday-style referral notice ("you've been referred..."), which this app
-# treats as an application the moment it's sent, not just an invitation to
-# apply - see mail_view._add_unlisted_as_applied.
+# which only ever looks at companies already tracked here). Also includes
+# REFERRAL_PHRASES so the same scan surfaces those too, even though
+# mail_view handles a referral differently once found.
 APPLICATION_RECEIVED_PHRASES = [
     "thank you for applying",
     "thanks for applying",
@@ -92,10 +102,7 @@ APPLICATION_RECEIVED_PHRASES = [
     "your application has been received",
     "application received",
     "application has been submitted",
-    "referred you for an opportunity",
-    "you've been referred",
-    "you have been referred",
-]
+] + REFERRAL_PHRASES
 
 
 class GmailError(Exception):
@@ -353,6 +360,11 @@ def get_connected_email(service=None) -> str:
 def looks_like_rejection(text: str) -> bool:
     text = text.lower()
     return any(keyword in text for keyword in REJECTION_KEYWORDS)
+
+
+def looks_like_referral(text: str) -> bool:
+    text = text.lower()
+    return any(phrase in text for phrase in REFERRAL_PHRASES)
 
 
 def build_company_query(company: str) -> str:

@@ -2234,6 +2234,64 @@ def test_find_untracked_applications_falls_back_to_company_only_when_title_is_bl
     assert not any(b.key == "add_unlisted_app-5" for b in at.button)
 
 
+def test_referral_email_requires_popup_confirmation_before_adding(monkeypatch):
+    """A referral notice ("you've been referred...") means a colleague
+    submitted you, not that you applied - it must not get the same
+    one-click "Add to Applied Positions" / "Dismiss" pair as a real
+    application-received email. Instead it should only offer a "Review
+    referral" button that opens a confirmation popup (see
+    gmail_client.REFERRAL_PHRASES / mail_view._confirm_referral_dialog)."""
+    _connect_for_unlisted_scan(monkeypatch)
+
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "id": "app-6",
+                    "thread_id": "t6",
+                    "subject": "You have been referred to Microsoft",
+                    "sender": "donotreply@email.careers.microsoft.com",
+                    "date": "Tue, 3 Nov 2026",
+                    "snippet": "A colleague referred you for an opportunity at Microsoft.",
+                    "looks_like_rejection": False,
+                }
+            ]
+            if "you have been referred" in query
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description, model=job_extract.DEFAULT_MODEL: {
+            "company": "Microsoft", "title": "Backend Software Engineer II", "location": "", "salary": ""
+        },
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="scan_unlisted_btn").click().run()
+
+    assert not at.exception
+    assert any("Untracked applications (1)" in s.value for s in at.subheader)
+    assert not any(b.key == "add_unlisted_app-6" for b in at.button)
+    assert not any(b.key == "dismiss_unlisted_app-6" for b in at.button)
+    assert any(b.key == "review_referral_app-6" for b in at.button)
+    # Nothing added just from the scan surfacing it.
+    assert storage.load_applied() == []
+
+    at = at.button(key="review_referral_app-6").click().run()
+
+    assert not at.exception
+    # The dialog opened with its own confirm/dismiss pair - still nothing
+    # added until the user explicitly confirms inside the popup (see
+    # mail_view._confirm_referral_dialog).
+    assert any(b.key == "confirm_referral_add_app-6" for b in at.button)
+    assert any(b.key == "confirm_referral_dismiss_app-6" for b in at.button)
+    assert storage.load_applied() == []
+
+
 def test_add_opportunity_as_saved_skips_the_same_posting_already_saved(monkeypatch):
     """JobIdentityMatcher (via JobIngestionService) is the sole duplicate
     guard for opportunities - no company-level pre-check runs before it

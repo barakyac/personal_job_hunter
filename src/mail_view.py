@@ -349,7 +349,8 @@ def _scan_unlisted_applications() -> None:
                 progress.progress((n + 1) / len(messages))
                 continue
             if fields.get("company") and not _application_already_tracked(fields["company"], fields.get("title", "")):
-                classified.append({"msg": msg, "fields": fields})
+                is_referral = gmail_client.looks_like_referral(f"{msg['subject']}\n{msg['snippet']}")
+                classified.append({"msg": msg, "fields": fields, "is_referral": is_referral})
             progress.progress((n + 1) / len(messages))
         progress.empty()
         status_box.empty()
@@ -851,6 +852,35 @@ def _add_unlisted_as_applied(item: dict) -> bool:
     return result["added"]
 
 
+@st.dialog("Referral email")
+def _confirm_referral_dialog(item: dict) -> None:
+    """A referral means a colleague submitted you, not that you applied -
+    gated behind a confirmation popup instead of the usual one-click "Add
+    to Applied Positions" so it isn't mistaken for a real application by
+    default (see REFERRAL_PHRASES in gmail_client)."""
+    msg, fields = item["msg"], item["fields"]
+    st.write(
+        f"This looks like a referral to **{fields['company']}** - a colleague submitted you for an "
+        "opportunity, which isn't the same as you having applied yet."
+    )
+    add_col, dismiss_col = st.columns(2)
+    with add_col:
+        if st.button("Add to Applied Positions anyway", key=f"confirm_referral_add_{msg['id']}", type="primary"):
+            added = _add_unlisted_as_applied(item)
+            if added:
+                st.success(f"Added {fields['company']} to Applied Positions.")
+            elif st.session_state.get(UNLISTED_ACTIONS_KEY, {}).get(msg["id"]) == "invalid":
+                st.info("Couldn't identify a company for this application - not added.")
+            else:
+                tracked_in = st.session_state.get(UNLISTED_TRACKED_IN_KEY, {}).get(msg["id"])
+                st.info(_already_tracked_warning(fields["company"], {"already_tracked_in": tracked_in}))
+            st.rerun()
+    with dismiss_col:
+        if st.button("Dismiss (do nothing)", key=f"confirm_referral_dismiss_{msg['id']}"):
+            st.session_state.setdefault(UNLISTED_ACTIONS_KEY, {})[msg["id"]] = "dismissed"
+            st.rerun()
+
+
 def _render_unlisted_application(item: dict) -> None:
     msg, fields = item["msg"], item["fields"]
     _render_message(msg)
@@ -873,6 +903,12 @@ def _render_unlisted_application(item: dict) -> None:
         return
     if action == "invalid":
         st.caption("Couldn't identify a company for this application - not added.")
+        return
+
+    if item.get("is_referral"):
+        st.caption(f"Referral to **{fields['company']}** - a colleague submitted you; not a confirmed application.")
+        if st.button("Review referral", key=f"review_referral_{msg['id']}"):
+            _confirm_referral_dialog(item)
         return
 
     st.caption(f"Looks like an application to **{fields['company']}** that isn't tracked here yet.")
