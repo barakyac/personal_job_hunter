@@ -79,6 +79,14 @@ filters and fit scoring.
      ```
      If a previously-recorded URL turned out stale (see above), overwrite
      it the same way with whatever you find instead.
+   - Check every company in the list individually, by name, even when two
+     companies seem similar or likely to turn up the same answer. Never
+     search for, or report on, two or more companies together as one claim
+     ("X and Y turned up nothing") - each company gets its own search (or
+     its own `company_careers_urls` visit) before you say anything about
+     it. If you're running low on turns, stop and tell the user which
+     companies you did not get to yet, rather than presenting the whole
+     list as checked.
 8. **Open each promising posting** (click the card, or open its
    `/jobs/view/<id>/` link) - unless step 2 already told you its link is an
    exact match for something tracked, in which case skip it without
@@ -145,6 +153,16 @@ filters and fit scoring.
     automatically (local Ollama) before it returns, so there's no separate
     "Score fit" step needed - tell the user they can open the Matching Jobs
     page and save the ones they like to Saved Jobs.
+
+    Also account for every company in the profile's `companies` list by
+    name, not just the ones that turned up a match: for each, say whether
+    you found an open match, found nothing after an actual search, found
+    only closed postings, or didn't get to it this run. Never state that a
+    company was checked, or that it had no openings, unless you actually
+    ran a search or opened its page for that specific company in this run
+    - a company you didn't individually check is "not checked," not "no
+    match," and must be reported that way even if a similar-sounding
+    company nearby did check out clean.
 
 ## Re-checking postings already tracked
 
