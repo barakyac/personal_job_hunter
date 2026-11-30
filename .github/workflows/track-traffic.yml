@@ -21,7 +21,11 @@ jobs:
 
       - name: Fetch latest clone traffic and merge into history
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The traffic/clones API rejects the default Actions GITHUB_TOKEN
+          # (an App-installation token) with 403 "Resource not accessible by
+          # integration" - it only accepts a token tied to a user with push
+          # access, so this needs a PAT stored as a repo secret instead.
+          GH_TOKEN: ${{ secrets.TRAFFIC_PAT }}
         run: python3 scripts/track_github_clones.py --history-file .github/traffic/clones_history.json
 
       - name: Commit updated history
