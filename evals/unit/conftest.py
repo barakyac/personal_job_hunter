@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from src import chat_view, gmail_client, storage
+from src import chat_view, gmail_client, storage, supabase_auth
 
 # Captured now, before any test's fixture can set JOB_HUNTER_DATA_DIR /
 # JOB_HUNTER_ENV_FILE - always the real project data/ directory and .env
@@ -69,6 +69,8 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.delenv(gmail_client.CLIENT_SECRET_ENV_VAR, raising=False)
     monkeypatch.delenv(gmail_client.REDIRECT_URI_ENV_VAR, raising=False)
     monkeypatch.delenv(gmail_client.TOKEN_ENCRYPTION_KEY_ENV_VAR, raising=False)
+    monkeypatch.delenv(supabase_auth.SUPABASE_URL_ENV_VAR, raising=False)
+    monkeypatch.delenv(supabase_auth.SUPABASE_ANON_KEY_ENV_VAR, raising=False)
     # _get_secret() checks st.secrets before env vars - without this, a real
     # .streamlit/secrets.toml on the machine running the tests (e.g. the
     # developer's own OAuth config) would leak into test results instead of

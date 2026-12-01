@@ -16,7 +16,7 @@ import os
 
 import streamlit as st
 
-from src import chat_view, gmail_client
+from src import chat_view, gmail_client, supabase_auth
 
 CURRENT_PAGE_KEY = "current_page"
 SHOW_ASSISTANT_KEY = "show_assistant"
@@ -342,9 +342,19 @@ def _toggle_assistant() -> None:
     st.session_state[SHOW_ASSISTANT_KEY] = not st.session_state.get(SHOW_ASSISTANT_KEY, False)
 
 
+def _sign_out() -> None:
+    supabase_auth.sign_out(st.session_state)
+
+
 @st.dialog("Settings")
 def _settings_dialog() -> None:
     st.caption("Read-only overview. Manage each connection from its own page.")
+
+    if supabase_auth.is_configured():
+        st.markdown("**Account**")
+        user = supabase_auth.current_user(st.session_state)
+        st.caption(f"Signed in as {user.get('email')}." if user else "Not signed in.")
+        st.button("Sign out", key="account_sign_out_btn", on_click=_sign_out)
 
     st.markdown("**Assistant providers**")
     for name, provider in chat_view.PROVIDERS.items():

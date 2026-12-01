@@ -2,6 +2,8 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
+from src import supabase_auth
+
 APP_PATH = Path(__file__).resolve().parent.parent.parent / "app.py"
 
 NAV_PAGES = ["Applications", "Matching Jobs", "Saved Jobs", "Mail Inbox", "Profile"]
@@ -53,3 +55,32 @@ def test_settings_button_opens_without_error():
     at = AppTest.from_file(str(APP_PATH)).run()
     at.button(key="nav_settings_btn").click().run()
     assert not at.exception
+
+
+def _configure_supabase(monkeypatch):
+    monkeypatch.setenv(supabase_auth.SUPABASE_URL_ENV_VAR, "https://example.supabase.co")
+    monkeypatch.setenv(supabase_auth.SUPABASE_ANON_KEY_ENV_VAR, "anon-key")
+
+
+def test_login_gate_replaces_the_pages_when_supabase_is_configured(monkeypatch):
+    _configure_supabase(monkeypatch)
+
+    at = AppTest.from_file(str(APP_PATH)).run()
+
+    assert not at.exception
+    assert at.text_input(key="login_email")
+    assert not any(b.key == "nav_Applications" for b in at.button)
+
+
+def test_signing_in_reveals_the_pages(monkeypatch):
+    _configure_supabase(monkeypatch)
+    session = {"access_token": "tok", "user": {"email": "barak@example.com"}}
+    monkeypatch.setattr(supabase_auth, "sign_in", lambda email, password: session)
+
+    at = AppTest.from_file(str(APP_PATH)).run()
+    at.text_input(key="login_email").input("barak@example.com").run()
+    at.text_input(key="login_password").input("hunter2").run()
+    at.button(key="login_submit_btn").click().run()
+
+    assert not at.exception
+    assert any(b.key == "nav_Applications" for b in at.button)

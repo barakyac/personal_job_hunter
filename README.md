@@ -108,6 +108,8 @@ docker run -p 8501:8501 \
   -e GOOGLE_OAUTH_CLIENT_SECRET=... \
   -e GOOGLE_OAUTH_REDIRECT_URI=... \
   -e GMAIL_TOKEN_ENCRYPTION_KEY=... \
+  -e SUPABASE_URL=... \
+  -e SUPABASE_ANON_KEY=... \
   -v "$(pwd)/data:/app/data" \
   job-hunter
 ```
@@ -207,6 +209,53 @@ but unverified:
   everyone) needs a privacy policy, a demo video, and likely a third-party
   CASA security assessment — out of scope for personal use, which is why
   step 6 above stops at "Publish" and never submits for review.
+
+## Account (Supabase Auth)
+
+When `SUPABASE_URL` and `SUPABASE_ANON_KEY` are set (in `.env`,
+`.streamlit/secrets.toml`, or the environment), the whole dashboard sits
+behind an email/password login screen backed by [Supabase
+Auth](https://supabase.com/auth) - useful once the app is reachable by more
+than just you on localhost. Leave both unset to run with no login gate at
+all, as before.
+
+"New here? Create an account" on the sign-in screen self-serves a new
+account via Supabase's sign-up endpoint - anyone who reaches the URL can
+create one, the same as any other Supabase Auth app. That's a reasonable
+tradeoff for a personal app behind an obscure URL; if the app is ever
+exposed somewhere less obscure, lock it down from the Supabase dashboard
+(**Authentication → Providers → Email → disable "Allow new users to
+sign up"**, then add accounts yourself under **Authentication → Users**).
+
+Signing up also inserts a row into this Supabase project's existing
+`profiles` table — unrelated to Supabase Auth itself (that table predates
+this login gate, with no column linking a row back to the account that
+created it) but with two `NOT NULL` columns with no default, `full_name`
+and `titles`, which is why the sign-up form asks for a full name and
+target job titles: there's otherwise nothing to put in them. The insert
+uses the new session's access token when sign-up returns one immediately,
+or the anon key when email confirmation is required first (no session
+exists yet at that point) — if the table's row-level security rejects
+that, sign-up still succeeds and a toast/warning says the profile wasn't
+saved, rather than losing the error silently.
+
+### Developer setup (one-time)
+
+1. In the [Supabase dashboard](https://supabase.com/dashboard), create a
+   project (or use an existing one). Project Settings → API has the project
+   URL and the `anon`/publishable key - put both in `.env` or
+   `.streamlit/secrets.toml` as shown above.
+2. Either create your own account from "New here? Create an account" on
+   the app's sign-in screen, or add one directly under **Authentication →
+   Users → Add user** in the Supabase dashboard.
+3. Sign in with that email/password. "Sign out" is under the ⚙️ Settings
+   menu.
+
+Session state lives only in `st.session_state`, so signing in doesn't
+survive a hard refresh or a new browser tab - re-enter the password when
+that happens. Whether a new sign-up needs to confirm its email before it
+can sign in depends on the Supabase project's own **Authentication →
+Providers → Email → "Confirm email"** setting (on by default).
 
 ## Pages
 

@@ -1,11 +1,18 @@
 import streamlit as st
 from dotenv import load_dotenv
 
-from src import applications_view, layout, mail_view, matches_view, resume_view, saved_view
+from src import applications_view, layout, login_view, mail_view, matches_view, resume_view, saved_view, supabase_auth
 
 load_dotenv()  # picks up ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_OAUTH_CLIENT_* from a local .env, if present
 
 st.set_page_config(page_title="Job Hunter Dashboard", layout="wide")
+
+if supabase_auth.is_configured() and not supabase_auth.is_authenticated(st.session_state):
+    # No SUPABASE_URL/SUPABASE_ANON_KEY set -> is_configured() is False and
+    # this whole gate is skipped, same "absent = feature off" convention as
+    # the Gmail OAuth client.
+    login_view.render()
+    st.stop()
 
 PAGES = {
     "Applications": applications_view.render,

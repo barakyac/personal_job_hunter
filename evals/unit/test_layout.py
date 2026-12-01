@@ -1,5 +1,7 @@
 from streamlit.testing.v1 import AppTest
 
+from src import supabase_auth
+
 
 def _render_nav():
     import streamlit as st
@@ -37,3 +39,26 @@ def test_settings_dialog_opens_without_error():
 
     assert not at.exception
     assert any("Assistant providers" in m.value for m in at.markdown)
+
+
+def test_settings_dialog_has_no_account_section_when_supabase_not_configured():
+    at = AppTest.from_function(_render_nav).run()
+    at.button(key="nav_settings_btn").click().run()
+
+    assert not at.exception
+    assert not any(b.key == "account_sign_out_btn" for b in at.button)
+
+
+def test_settings_dialog_sign_out_clears_the_session(monkeypatch):
+    monkeypatch.setenv(supabase_auth.SUPABASE_URL_ENV_VAR, "https://example.supabase.co")
+    monkeypatch.setenv(supabase_auth.SUPABASE_ANON_KEY_ENV_VAR, "anon-key")
+
+    at = AppTest.from_function(_render_nav).run()
+    at.session_state[supabase_auth.SESSION_KEY] = {"user": {"email": "barak@example.com"}}
+    at.button(key="nav_settings_btn").click().run()
+
+    assert not at.exception
+    assert any("barak@example.com" in c.value for c in at.caption)
+
+    at.button(key="account_sign_out_btn").click().run()
+    assert supabase_auth.SESSION_KEY not in at.session_state
