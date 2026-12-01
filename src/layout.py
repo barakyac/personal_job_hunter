@@ -16,7 +16,8 @@ import os
 
 import streamlit as st
 
-from src import chat_view, gmail_client, supabase_auth
+from src import chat_view, gmail_client
+from src.supabase import auth as supabase_auth
 
 CURRENT_PAGE_KEY = "current_page"
 SHOW_ASSISTANT_KEY = "show_assistant"

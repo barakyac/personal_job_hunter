@@ -1,6 +1,6 @@
 from streamlit.testing.v1 import AppTest
 
-from src import supabase_auth
+from src.supabase import auth as supabase_auth
 
 
 def _render_nav():

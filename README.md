@@ -230,14 +230,19 @@ sign up"**, then add accounts yourself under **Authentication → Users**).
 Signing up also inserts a row into this Supabase project's existing
 `profiles` table — unrelated to Supabase Auth itself (that table predates
 this login gate, with no column linking a row back to the account that
-created it) but with two `NOT NULL` columns with no default, `full_name`
-and `titles`, which is why the sign-up form asks for a full name and
-target job titles: there's otherwise nothing to put in them. The insert
-uses the new session's access token when sign-up returns one immediately,
-or the anon key when email confirmation is required first (no session
-exists yet at that point) — if the table's row-level security rejects
-that, sign-up still succeeds and a toast/warning says the profile wasn't
-saved, rather than losing the error silently.
+created it). The sign-up form has a field for every column it has: full
+name, location, required-experience range and minimum fit score as plain
+inputs, and target job titles/companies/keywords/exclude-keywords/careers
+URLs as tag inputs — type a value and press Enter to add it, click the
+`x` on a chip to remove it, the same convention as "Target companies" on
+the Matching Jobs page's own Search Settings form. Only `full_name` and
+`titles` are `NOT NULL` with no default, so only those two are required;
+everything else can be left blank. The insert uses the new session's
+access token when sign-up returns one immediately, or the anon key when
+email confirmation is required first (no session exists yet at that
+point) — if the table's row-level security rejects that, sign-up still
+succeeds and a toast/warning says the profile wasn't saved, rather than
+losing the error silently.
 
 ### Developer setup (one-time)
 

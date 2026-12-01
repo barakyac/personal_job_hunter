@@ -1,6 +1,7 @@
 """Supabase Auth sign-in/sign-up, used to gate the whole dashboard behind a
-login screen (src/login_view.py) - separate from the Gmail OAuth client in
-gmail_client.py, which only guards the Mail Inbox *feature*, not the app.
+login screen (src/supabase/login_view.py) - separate from the Gmail OAuth
+client in gmail_client.py, which only guards the Mail Inbox *feature*, not
+the app. All Supabase-specific code lives under src/supabase/.
 
 Email/password only, against Supabase's GoTrue REST API directly (no
 supabase-py dependency needed for two endpoints).
@@ -114,11 +115,14 @@ def sign_up(email: str, password: str, timeout: int = 15) -> dict:
     return body
 
 
-def insert_profile(full_name: str, titles: list[str], access_token: str | None = None, timeout: int = 15) -> None:
-    """Insert one row into the `profiles` table (see supabase/profiles.sql)
-    right after a successful sign-up - full_name and titles are its only
-    two NOT NULL columns with no default; everything else (location,
-    keywords, companies, ...) is left unset.
+def insert_profile(profile: dict, access_token: str | None = None, timeout: int = 15) -> None:
+    """Insert one row into this Supabase project's existing `profiles`
+    table right after a successful sign-up. `profile` is sent as-is as the
+    new row - every column the sign-up form collects (see login_view.py):
+    full_name and titles are that table's only two NOT NULL columns with
+    no default, everything else may be None/empty. That table predates
+    this login gate and has no column linking a row back to the account
+    that created it - see README.md's "Account (Supabase Auth)" section.
 
     Uses the new session's access_token when sign-up returned one
     (immediate session); falls back to the anon key otherwise (email
@@ -137,7 +141,7 @@ def insert_profile(full_name: str, titles: list[str], access_token: str | None =
                 "Content-Type": "application/json",
                 "Prefer": "return=minimal",
             },
-            json={"full_name": full_name, "titles": titles},
+            json=profile,
             timeout=timeout,
         )
     except requests.RequestException as exc:

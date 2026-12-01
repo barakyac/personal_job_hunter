@@ -2,7 +2,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from src import supabase_auth
+from src.supabase import auth as supabase_auth
 
 APP_PATH = Path(__file__).resolve().parent.parent.parent / "app.py"
 

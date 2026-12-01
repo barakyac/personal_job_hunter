@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from src import chat_view, gmail_client, storage, supabase_auth
+from src import chat_view, gmail_client, storage
+from src.supabase import auth as supabase_auth
 
 # Captured now, before any test's fixture can set JOB_HUNTER_DATA_DIR /
 # JOB_HUNTER_ENV_FILE - always the real project data/ directory and .env

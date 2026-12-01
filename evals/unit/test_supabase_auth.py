@@ -1,6 +1,6 @@
 import pytest
 
-from src import supabase_auth
+from src.supabase import auth as supabase_auth
 
 
 class _FakeResponse:
@@ -113,6 +113,20 @@ def test_sign_up_raises_on_weak_password(monkeypatch):
         supabase_auth.sign_up("new@example.com", "abc")
 
 
+_PROFILE = {
+    "full_name": "Barak Yacouel",
+    "titles": ["Software Engineer", "Backend Engineer"],
+    "location": None,
+    "keywords": None,
+    "exclude_keywords": None,
+    "companies": None,
+    "company_careers_urls": None,
+    "min_experience_years": None,
+    "max_experience_years": None,
+    "min_fit_score": None,
+}
+
+
 def test_insert_profile_uses_the_access_token_when_given(monkeypatch):
     _configure(monkeypatch)
 
@@ -120,14 +134,12 @@ def test_insert_profile_uses_the_access_token_when_given(monkeypatch):
         assert url == "https://example.supabase.co/rest/v1/profiles"
         assert headers["apikey"] == "anon-key"
         assert headers["Authorization"] == "Bearer user-tok"
-        assert json == {"full_name": "Barak Yacouel", "titles": ["Software Engineer", "Backend Engineer"]}
+        assert json == _PROFILE
         return _FakeResponse(201, None)
 
     monkeypatch.setattr(supabase_auth.requests, "post", fake_post)
 
-    supabase_auth.insert_profile(
-        "Barak Yacouel", ["Software Engineer", "Backend Engineer"], access_token="user-tok"
-    )
+    supabase_auth.insert_profile(_PROFILE, access_token="user-tok")
 
 
 def test_insert_profile_falls_back_to_the_anon_key_without_a_session(monkeypatch):
@@ -139,7 +151,7 @@ def test_insert_profile_falls_back_to_the_anon_key_without_a_session(monkeypatch
 
     monkeypatch.setattr(supabase_auth.requests, "post", fake_post)
 
-    supabase_auth.insert_profile("Barak Yacouel", ["Software Engineer"])
+    supabase_auth.insert_profile(_PROFILE)
 
 
 def test_insert_profile_raises_on_permission_denied(monkeypatch):
@@ -151,7 +163,7 @@ def test_insert_profile_raises_on_permission_denied(monkeypatch):
     )
 
     with pytest.raises(supabase_auth.SupabaseAuthError, match="permission denied"):
-        supabase_auth.insert_profile("Barak Yacouel", ["Software Engineer"], access_token="user-tok")
+        supabase_auth.insert_profile(_PROFILE, access_token="user-tok")
 
 
 def test_insert_profile_wraps_network_errors(monkeypatch):
@@ -163,7 +175,7 @@ def test_insert_profile_wraps_network_errors(monkeypatch):
     )
 
     with pytest.raises(supabase_auth.SupabaseAuthError, match="Could not reach Supabase"):
-        supabase_auth.insert_profile("Barak Yacouel", ["Software Engineer"], access_token="user-tok")
+        supabase_auth.insert_profile(_PROFILE, access_token="user-tok")
 
 
 def test_session_state_round_trip():
