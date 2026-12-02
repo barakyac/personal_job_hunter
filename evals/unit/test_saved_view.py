@@ -276,6 +276,61 @@ def test_selecting_claude_routes_paste_popover_extraction_through_anthropic_clie
     assert calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
 
 
+def test_selecting_claude_routes_analyze_fit_row_through_anthropic_client(monkeypatch):
+    # Same gap as the paste-popover test above, but for the single-row
+    # "Analyze fit" button's own provider-forwarding call into
+    # fit_analysis.analyze() - a dropped `provider=` kwarg there would have
+    # passed every other test in this file, since they all use the
+    # default Ollama provider.
+    from src import anthropic_client
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    storage.save_resume("My resume")
+    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
+
+    calls = []
+    monkeypatch.setattr(
+        fit_analysis, "analyze",
+        lambda resume_text, job, model=None, provider=None: calls.append((model, provider)) or {
+            "fit_score": 9, "fit_notes": "Great fit.",
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.selectbox(key="saved_llm_provider").select("Claude").run()
+    at = at.button(key="analyze_fit_row_Acme_Backend_0").click().run()
+
+    assert not at.exception
+    assert calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
+def test_selecting_claude_routes_calculate_fit_for_all_through_anthropic_client(monkeypatch):
+    # Same gap again, for the "Calculate fit for all" bulk button's call
+    # into fit_analysis.analyze() via _run_bulk_fit_analysis() - a
+    # separate code path from both the paste-popover and single-row
+    # "Analyze fit" cases above, so neither proves this one is wired up.
+    from src import anthropic_client
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    storage.save_resume("My resume")
+    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
+
+    calls = []
+    monkeypatch.setattr(
+        fit_analysis, "analyze",
+        lambda resume_text, job, model=None, provider=None: calls.append((model, provider)) or {
+            "fit_score": 9, "fit_notes": "Great fit.",
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.selectbox(key="saved_llm_provider").select("Claude").run()
+    at = at.button(key="calc_fit_saved_btn").click().run()
+
+    assert not at.exception
+    assert calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
 def test_mark_applied_button_opens_dialog_without_moving():
     storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
 

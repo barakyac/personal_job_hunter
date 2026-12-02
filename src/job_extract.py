@@ -24,12 +24,25 @@ Extract these fields from the posting above. Respond ONLY with JSON in this exac
   "salary": "<salary/compensation if stated, else empty string>"}}"""
 
 
+def _as_text(value) -> str:
+    """Coerce a field value to str before it reaches unverified_fields's
+    .lower() call. The prompt asks for strings, but Claude/ChatGPT (unlike
+    Ollama's schema-enforced JSON mode) can still return e.g. a bare number
+    for salary - without this, that crashes extraction instead of just
+    producing a value worth flagging as unverified."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return str(value)
+
+
 def _normalize_fields(result: dict) -> dict:
     return {
-        "company": result.get("company", "") or "",
-        "title": result.get("title", "") or "",
-        "location": result.get("location", "") or "",
-        "salary": result.get("salary", "") or "",
+        "company": _as_text(result.get("company", "")),
+        "title": _as_text(result.get("title", "")),
+        "location": _as_text(result.get("location", "")),
+        "salary": _as_text(result.get("salary", "")),
     }
 
 

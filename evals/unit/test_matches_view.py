@@ -512,6 +512,37 @@ def test_selecting_claude_routes_gmail_scan_and_scoring_through_anthropic_client
     assert add_calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
 
 
+def test_selecting_claude_routes_scoring_through_anthropic_client(monkeypatch):
+    # _score() forwards provider["model"]/provider["module"] to
+    # job_matching.score_matches() separately from the gmail-scan/add path
+    # covered above (which goes through job_matching.add_candidates
+    # instead) - neither call being tested proves the other is wired up,
+    # so a dropped `provider=` kwarg here would have passed every existing
+    # test in this file.
+    from src import anthropic_client, job_matching
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
+    }])
+
+    score_calls = []
+    monkeypatch.setattr(
+        job_matching, "score_matches",
+        lambda targets, on_progress=None, model=None, provider=None: (
+            score_calls.append((model, provider)) or ([], 1)
+        ),
+    )
+
+    at = AppTest.from_function(_render).run()
+    at.selectbox(key="matches_llm_provider").select("Claude").run()
+    at = at.button(key="match_score_btn").click().run()
+
+    assert not at.exception
+    assert score_calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
 def test_saving_profile_persists_lists():
     at = AppTest.from_function(_render).run()
     at.text_input(key="match_titles").set_value("Backend Engineer, AI Infrastructure Engineer")

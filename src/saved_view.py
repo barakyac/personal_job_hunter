@@ -441,7 +441,7 @@ def _run_bulk_fit_analysis(provider: dict) -> None:
         # an interruption and earlier results are visible right away.
         # Re-fetches Saved Jobs and re-finds `job` by identity (rather than
         # reusing the stale `records`/index `i` from before this possibly
-        # long, Ollama-bound call) so a record edited or removed elsewhere
+        # long, provider-bound call) so a record edited or removed elsewhere
         # mid-batch isn't silently overwritten or resurrected. find_index,
         # not find_corresponding - this is a self-list lookup (`job` came
         # from this same Saved Jobs list, just reloaded), and an Untitled,

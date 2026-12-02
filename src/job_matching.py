@@ -16,7 +16,7 @@ and the CLI script share one code path. Adding a brand-new candidate is
 src/job_ingestion_services/'s job, not this module's - add_candidates()
 below is a thin wrapper over JobIngestionService.ingest_matches() that
 also runs the post-add fit-scoring step (which belongs here, not in
-ingestion, since it calls Ollama). Posting identity/dedup (canonical_link,
+ingestion, since it calls an LLM provider). Posting identity/dedup (canonical_link,
 find_tracked, ...) and discovery-filter logic (extract_required_years,
 passes_experience_filter, passes_profile_filters) live in that package's
 JobIdentityMatcher/JobValidator now; the names below are thin

@@ -1246,6 +1246,42 @@ def test_adding_opportunity_falls_back_to_blank_link_when_lookup_fails(monkeypat
     assert saved[0]["link"] == ""
 
 
+def test_adding_opportunity_falls_back_to_email_fields_when_refinement_fails(monkeypatch):
+    # _refine_fields_from_description's narrowed catch (LLMError only,
+    # previously a bare `except Exception`) must still fall back to the
+    # subject/snippet fields rather than blocking the add - but the
+    # failure itself has to be visible somewhere, not just collapsed into
+    # the same "nothing new found" outcome a successful-but-empty
+    # refinement would also produce.
+    _connect_with_one_opportunity(monkeypatch)
+
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
+            "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
+        },
+    )
+    monkeypatch.setattr(
+        gmail_client, "get_message_link", lambda msg_id, service=None, company="", title="": "https://acme.example/jobs/42"
+    )
+    monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "Full posting text from the link.")
+
+    def raising_extract_fields(description, model=job_extract.DEFAULT_MODEL, provider=None):
+        raise ollama_client.OllamaError("Could not reach Ollama")
+
+    monkeypatch.setattr(job_extract, "extract_fields", raising_extract_fields)
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="add_opportunity_opp-1").click().run()
+
+    assert not at.exception
+    saved = storage.load_saved()
+    assert len(saved) == 1
+    assert saved[0]["company"] == "Acme"
+    assert any("couldn't refine" in c.value.lower() for c in at.caption)
+
+
 def test_dismissing_opportunity_hides_action_buttons_without_saving(monkeypatch):
     _connect_with_one_opportunity(monkeypatch)
 
@@ -1553,6 +1589,48 @@ def test_save_all_flags_unverified_fields_per_opportunity(monkeypatch):
     flagged = [c.value for c in at.caption if "couldn't verify" in c.value.lower()]
     assert len(flagged) == 2
     assert all("location" in c for c in flagged)
+
+
+def test_save_all_reports_a_refine_failure_without_blocking_the_rest(monkeypatch):
+    # Bulk-path counterpart of
+    # test_adding_opportunity_falls_back_to_email_fields_when_refinement_fails:
+    # a refinement failure on one opportunity must not stop the batch, and
+    # must still surface as a per-position caption once the list redraws -
+    # not folded into the same "Added" caption a clean refinement (or one
+    # with nothing new to find) would also produce.
+    _connect_with_two_opportunities(monkeypatch)
+
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
+            "company": "Acme" if "Acme" in subject else "Globex",
+            "title": "Engineer",
+            "location": "",
+            "salary": "",
+        },
+    )
+    monkeypatch.setattr(
+        gmail_client, "get_message_link", lambda msg_id, service=None, company="", title="": f"https://example/{msg_id}"
+    )
+    monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "Full posting text.")
+
+    def fake_extract_fields(description, model=job_extract.DEFAULT_MODEL, provider=None):
+        if description == "Full posting text.":
+            raise ollama_client.OllamaError("Could not reach Ollama")
+        # The untracked-applications auto-scan also calls extract_fields
+        # (on subject+snippet, not the posting text) - must keep working.
+        return {"company": "", "title": "", "location": "", "salary": ""}
+
+    monkeypatch.setattr(job_extract, "extract_fields", fake_extract_fields)
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="add_all_opportunities_btn").click().run()
+
+    assert not at.exception
+    saved = storage.load_saved()
+    assert {r["company"] for r in saved} == {"Acme", "Globex"}
+    assert any("couldn't refine" in c.value.lower() for c in at.caption)
 
 
 def test_save_all_skips_already_handled_opportunities(monkeypatch):

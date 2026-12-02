@@ -52,6 +52,22 @@ def test_extract_fields_treats_null_values_as_empty_string(monkeypatch):
     assert fields["salary"] == ""
 
 
+def test_extract_fields_coerces_a_non_string_value_instead_of_crashing(monkeypatch):
+    # Ollama's schema-enforced JSON mode always returns strings, but
+    # Claude/ChatGPT have no such guarantee - a bare number for salary
+    # (e.g. 120000) used to reach unverified_fields's .lower() call and
+    # raise AttributeError instead of just being treated as a value worth
+    # flagging as unverified.
+    def fake_chat_json(system, user, model=job_extract.DEFAULT_MODEL):
+        return {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": 120000}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+
+    fields = job_extract.extract_fields("Acme is hiring a Backend Engineer in Remote.")
+
+    assert fields["salary"] == "120000"
+
+
 def test_extract_fields_uses_its_own_default_model(monkeypatch):
     seen_models = []
 
