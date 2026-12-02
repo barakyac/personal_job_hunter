@@ -2,7 +2,7 @@ from typing import Callable
 
 import streamlit as st
 
-from src import llm_providers, storage
+from src import llm_errors, llm_providers, storage
 
 # Re-exported for backward compatibility - evals/unit/conftest.py and
 # src/layout.py's Settings dialog both reference these by their chat_view.*
@@ -83,7 +83,7 @@ def render(on_hide: Callable[[], None] | None = None) -> None:
             with st.spinner(f"Thinking with {provider['label']}..."):
                 try:
                     reply = provider["module"].chat(messages, model=provider["model"])
-                except provider["error"] as exc:
+                except llm_errors.LLMError as exc:
                     reply = str(exc)
             st.write(reply)
 

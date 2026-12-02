@@ -1062,6 +1062,34 @@ def test_score_matches_forwards_provider_to_fit_analysis(monkeypatch):
     assert seen["provider"] is anthropic_client
 
 
+def test_add_candidates_forwards_provider_to_score_matches(monkeypatch):
+    # add_candidates's own auto-score pass is what actually calls
+    # fit_analysis.analyze on a newly ingested match (via score_matches) -
+    # test_score_matches_forwards_provider_to_fit_analysis above only
+    # proves score_matches itself routes correctly; this proves
+    # add_candidates actually forwards what it's given into that call
+    # instead of silently dropping it and defaulting new auto-scored
+    # matches back to Ollama regardless of what the UI picker shows.
+    from src import anthropic_client
+
+    storage.save_resume("Backend engineer, Python")
+    seen = {}
+
+    def fake_analyze(resume, job, model=None, provider=None):
+        seen["model"] = model
+        seen["provider"] = provider
+        return {"fit_score": 9, "fit_notes": "ok"}
+
+    monkeypatch.setattr(fit_analysis, "analyze", fake_analyze)
+    counts = job_matching.add_candidates(
+        [_job()], "src", model=anthropic_client.DEFAULT_MODEL, provider=anthropic_client,
+    )
+
+    assert counts["added"] == 1
+    assert seen["provider"] is anthropic_client
+    assert seen["model"] == anthropic_client.DEFAULT_MODEL
+
+
 # --- gmail source ----------------------------------------------------------
 
 def test_gmail_alert_candidates_extracts_fields_and_link(monkeypatch):

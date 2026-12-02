@@ -10,7 +10,7 @@ from pathlib import Path
 import streamlit as st
 from dotenv import set_key
 
-from src import anthropic_client, ollama_client, openai_client
+from src import anthropic_client, job_extract, ollama_client, openai_client
 
 
 def env_path() -> Path:
@@ -24,26 +24,40 @@ def env_path() -> Path:
 # Each provider's "module" entry is the module itself (not a bound function
 # reference), so a monkeypatched module.chat/chat_json attribute is picked up
 # on every call instead of being captured once at import time.
+#
+# "model"/"label" is this provider's quality tier, used for fit scoring
+# (src/fit_analysis.py), which benefits from the stronger model. "fast_model"/
+# "fast_label" is its fast tier, used for job-field extraction
+# (src/job_extract.py) and mail-thread classification (src/mail_analysis.py) -
+# both "simple structured copying" tasks (see those modules' own DEFAULT_MODEL
+# comments) that are looped over many items at once ("Analyze all", "Save
+# all", ...), where a 3x-faster model matters and the quality difference
+# doesn't. For Ollama these are genuinely two different models
+# (qwen3.5:9b/4b); Claude/ChatGPT have no such split yet, so their fast tier
+# is just their only model.
 PROVIDERS = {
     "Local (Ollama)": {
         "module": ollama_client,
         "model": ollama_client.DEFAULT_MODEL,
-        "error": ollama_client.OllamaError,
+        "fast_model": job_extract.DEFAULT_MODEL,
         "label": f"Ollama {ollama_client.DEFAULT_MODEL}",
+        "fast_label": f"Ollama {job_extract.DEFAULT_MODEL}",
         "needs_key": None,
     },
     "Claude": {
         "module": anthropic_client,
         "model": anthropic_client.DEFAULT_MODEL,
-        "error": anthropic_client.AnthropicError,
+        "fast_model": anthropic_client.DEFAULT_MODEL,
         "label": f"Claude ({anthropic_client.DEFAULT_MODEL})",
+        "fast_label": f"Claude ({anthropic_client.DEFAULT_MODEL})",
         "needs_key": "ANTHROPIC_API_KEY",
     },
     "ChatGPT": {
         "module": openai_client,
         "model": openai_client.DEFAULT_MODEL,
-        "error": openai_client.OpenAIError,
+        "fast_model": openai_client.DEFAULT_MODEL,
         "label": f"ChatGPT ({openai_client.DEFAULT_MODEL})",
+        "fast_label": f"ChatGPT ({openai_client.DEFAULT_MODEL})",
         "needs_key": "OPENAI_API_KEY",
     },
 }

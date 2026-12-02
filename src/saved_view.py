@@ -165,7 +165,7 @@ def _render_add_job_popover(provider: dict) -> None:
             height=200,
             key=f"paste_description_text_{paste_version}",
         )
-        if st.button(f"Create ({provider['label']})", key="create_from_paste_btn"):
+        if st.button(f"Create ({provider['fast_label']})", key="create_from_paste_btn"):
             if not link.strip():
                 st.error("Add the job link first.")
             else:
@@ -185,9 +185,9 @@ def _render_add_job_popover(provider: dict) -> None:
                     )
                 else:
                     try:
-                        with st.spinner(f"Extracting fields with {provider['label']}..."):
+                        with st.spinner(f"Extracting fields with {provider['fast_label']}..."):
                             fields = job_extract.extract_fields(
-                                description, model=provider["model"], provider=provider["module"]
+                                description, model=provider["fast_model"], provider=provider["module"]
                             )
                     except llm_errors.LLMError as exc:
                         st.error(str(exc))

@@ -132,6 +132,50 @@ def test_llm_provider_picker_defaults_to_local_ollama(monkeypatch):
     assert at.selectbox(key="mail_llm_provider").value == "Local (Ollama)"
 
 
+def test_selecting_claude_routes_untracked_scan_through_anthropic_client_fast_tier(monkeypatch):
+    # Same gap as matches_view.py/saved_view.py's analogous tests, plus this
+    # page's own model-tier concern: extraction must use the provider's
+    # *fast* tier (provider["fast_model"]), not its fit-scoring quality tier
+    # - for Claude/ChatGPT those happen to be equal, so this only proves the
+    # routing; see test_job_extract.py/test_mail_analysis.py for the
+    # Ollama-tier distinction itself.
+    from src import anthropic_client
+
+    _connect_for_unlisted_scan(monkeypatch)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    def fake_search(query, service=None, max_results=5):
+        if "thank you for applying" in query:
+            return [{
+                "id": "app-1", "thread_id": "t1", "subject": "Thank you for applying to Acme",
+                "sender": "careers@acme.example", "date": "Mon, 1 Jan 2026",
+                "snippet": "We received your application.", "looks_like_rejection": False,
+            }]
+        return []
+
+    monkeypatch.setattr(gmail_client, "search_messages", fake_search)
+
+    calls = []
+    monkeypatch.setattr(
+        job_extract, "extract_fields",
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: calls.append((model, provider)) or {
+            "company": "", "title": "", "location": "", "salary": "",
+        },
+    )
+
+    # The page auto-scans once per session as soon as Gmail connects (with
+    # whatever provider is selected at that point - still Ollama, the
+    # picker's default, since this is the render's first pass); only the
+    # explicit rescan click below happens after Claude is selected, so
+    # that's the call this test is actually about.
+    at = AppTest.from_function(_render_mail).run()
+    at.selectbox(key="mail_llm_provider").select("Claude").run()
+    at = at.button(key="scan_unlisted_btn").click().run()
+
+    assert not at.exception
+    assert calls[-1] == (anthropic_client.DEFAULT_MODEL, anthropic_client)
+
+
 def test_status_bar_degrades_gracefully_when_profile_lookup_fails(monkeypatch):
     _connect()
     from src import mail_view

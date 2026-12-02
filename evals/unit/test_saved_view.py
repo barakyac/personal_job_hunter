@@ -251,6 +251,31 @@ def test_llm_provider_picker_defaults_to_local_ollama():
     assert at.selectbox(key="saved_llm_provider").value == "Local (Ollama)"
 
 
+def test_selecting_claude_routes_paste_popover_extraction_through_anthropic_client(monkeypatch):
+    # Same gap as matches_view.py's analogous test: proves the picker's
+    # choice actually reaches job_extract.extract_fields instead of a
+    # dropped `provider=` kwarg silently keeping everything on Ollama.
+    from src import anthropic_client
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    calls = []
+    monkeypatch.setattr(
+        job_extract, "extract_fields",
+        lambda description, model=None, provider=None: calls.append((model, provider)) or {
+            "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "100k",
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.selectbox(key="saved_llm_provider").select("Claude").run()
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("We are Acme, hiring a Backend Engineer.")
+    at = at.button(key="create_from_paste_btn").click().run()
+
+    assert not at.exception
+    assert calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
 def test_mark_applied_button_opens_dialog_without_moving():
     storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
 

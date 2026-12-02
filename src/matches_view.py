@@ -269,7 +269,7 @@ def _scan_gmail(profile: dict, provider: dict) -> None:
 
     try:
         candidates, errors = job_matching.gmail_alert_candidates(
-            on_progress=on_progress, model=provider["model"], provider=provider["module"]
+            on_progress=on_progress, model=provider["fast_model"], provider=provider["module"]
         )
     except (gmail_client.GmailAuthError, gmail_client.GmailError) as exc:
         progress.empty()

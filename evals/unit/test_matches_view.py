@@ -472,6 +472,46 @@ def test_llm_provider_picker_defaults_to_local_ollama():
     assert at.selectbox(key="matches_llm_provider").value == "Local (Ollama)"
 
 
+def test_selecting_claude_routes_gmail_scan_and_scoring_through_anthropic_client(monkeypatch):
+    # The central promise of per-page provider pickers is that picking
+    # something other than Ollama actually changes which client gets
+    # called - this was previously unverified above the llm_providers.py/
+    # job_matching.py unit-test layer, so a dropped `provider=` kwarg in
+    # this view (silently falling back to Ollama regardless of what's
+    # selected here) would have passed every other test in this file.
+    from src import anthropic_client, gmail_client, job_matching
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
+
+    scan_calls = []
+    monkeypatch.setattr(
+        job_matching, "gmail_alert_candidates",
+        lambda on_progress=None, model=None, provider=None: (
+            scan_calls.append((model, provider)) or ([], [])
+        ),
+    )
+    add_calls = []
+    empty_counts = {
+        "added": 0, "invalid": 0, "already_tracked": 0, "filtered": 0,
+        "experience_filtered": 0, "experience_unknown": 0, "score_errors": [],
+    }
+    monkeypatch.setattr(
+        job_matching, "add_candidates",
+        lambda candidates, source, profile=None, model=None, provider=None: (
+            add_calls.append((model, provider)) or dict(empty_counts)
+        ),
+    )
+
+    at = AppTest.from_function(_render).run()
+    at.selectbox(key="matches_llm_provider").select("Claude").run()
+    at = at.button(key="match_scan_gmail_btn").click().run()
+
+    assert not at.exception
+    assert scan_calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+    assert add_calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
 def test_saving_profile_persists_lists():
     at = AppTest.from_function(_render).run()
     at.text_input(key="match_titles").set_value("Backend Engineer, AI Infrastructure Engineer")

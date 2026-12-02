@@ -133,6 +133,32 @@ def test_chat_wraps_connection_error(monkeypatch):
         anthropic_client.chat([{"role": "user", "content": "hi"}])
 
 
+def test_chat_wraps_rate_limit_error(monkeypatch):
+    import anthropic as anthropic_sdk
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    resp = httpx2.Response(429, request=req)
+    err = anthropic_sdk.RateLimitError("rate limited", response=resp, body=None)
+    monkeypatch.setattr(anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(err))
+
+    with pytest.raises(anthropic_client.AnthropicError, match="rate limit"):
+        anthropic_client.chat([{"role": "user", "content": "hi"}])
+
+
+def test_chat_wraps_api_status_error(monkeypatch):
+    import anthropic as anthropic_sdk
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    resp = httpx2.Response(500, request=req)
+    err = anthropic_sdk.APIStatusError("server error", response=resp, body=None)
+    monkeypatch.setattr(anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(err))
+
+    with pytest.raises(anthropic_client.AnthropicError, match="Claude API error"):
+        anthropic_client.chat([{"role": "user", "content": "hi"}])
+
+
 def test_chat_json_returns_parsed_dict(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     holder = {}

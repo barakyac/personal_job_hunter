@@ -11,18 +11,21 @@ class LLMError(Exception):
     provider's failure the same way without hardcoding which one is active."""
 
 
-def parse_json_object(content: str, error_cls: type[Exception]) -> dict:
+def parse_json_object(content: str, error_cls: type["LLMError"], provider_label: str) -> dict:
     """Parse a chat reply that's supposed to be a single JSON object,
     tolerating a markdown code fence around it (some models wrap JSON in
     ```json ... ``` even when told not to). Raises error_cls - the calling
     provider's own *Error class - on anything that isn't a JSON object, so
     every provider reports a malformed response the same way its callers
-    already expect."""
+    already expect. `provider_label` (e.g. "Ollama"/"Claude"/"ChatGPT") is
+    named in the raised message so a user looking at an error from one of
+    several selectable providers can tell which one actually produced the
+    bad response, instead of a generic "Model returned..."."""
     stripped = _FENCE_RE.sub("", content.strip()).strip()
     try:
         parsed = json.loads(stripped)
     except json.JSONDecodeError as exc:
-        raise error_cls(f"Model returned non-JSON content: {content!r}") from exc
+        raise error_cls(f"{provider_label} returned non-JSON content: {content!r}") from exc
     if not isinstance(parsed, dict):
-        raise error_cls(f"Model returned {type(parsed).__name__}, expected a JSON object: {parsed!r}")
+        raise error_cls(f"{provider_label} returned {type(parsed).__name__}, expected a JSON object: {parsed!r}")
     return parsed

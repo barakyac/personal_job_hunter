@@ -337,7 +337,7 @@ def _scan_unlisted_applications(provider: dict) -> None:
             status_box.text(f"Classifying: {msg['subject']}...")
             try:
                 fields = job_extract.extract_fields(
-                    f"{msg['subject']}\n{msg['snippet']}", model=provider["model"], provider=provider["module"]
+                    f"{msg['subject']}\n{msg['snippet']}", model=provider["fast_model"], provider=provider["module"]
                 )
             except llm_errors.LLMError as exc:
                 # A real classification failure (Ollama down, timed out) is
@@ -379,11 +379,11 @@ def _analyze_company(company: str, messages: list[dict], provider: dict) -> None
 
     current_status = applied[index].get("status") or "Applied"
     applied_on = applied[index].get("date_applied") or ""
-    with st.spinner(f"Asking {provider['label']} about {company}..."):
+    with st.spinner(f"Asking {provider['fast_label']} about {company}..."):
         try:
             suggestion = mail_analysis.analyze_company_mail(
                 company, current_status, messages, applied_on=applied_on,
-                model=provider["model"], provider=provider["module"],
+                model=provider["fast_model"], provider=provider["module"],
             )
         except llm_errors.LLMError as exc:
             suggestion = {"action": "none", "error": str(exc), "blocking": False}
@@ -616,8 +616,8 @@ def _refine_fields_from_description(fields: dict, description: str, provider: di
     one. Falls back to the original field whenever the posting page
     doesn't state a value, or the extraction itself fails."""
     try:
-        refined = job_extract.extract_fields(description, model=provider["model"], provider=provider["module"])
-    except Exception:
+        refined = job_extract.extract_fields(description, model=provider["fast_model"], provider=provider["module"])
+    except llm_errors.LLMError:
         return fields
     merged = {
         "company": refined["company"] or fields["company"],
@@ -671,7 +671,7 @@ def _add_opportunity_as_saved(msg: dict, provider: dict) -> tuple[str, bool]:
     method records ("skipped" vs "invalid"), not via `company`, which is
     returned either way."""
     fields = job_extract.extract_opportunity_fields(
-        msg["subject"], msg["snippet"], model=provider["model"], provider=provider["module"]
+        msg["subject"], msg["snippet"], model=provider["fast_model"], provider=provider["module"]
     )
     company = fields["company"]
 
@@ -790,9 +790,9 @@ def _render_opportunity(msg: dict, provider: dict) -> None:
     st.caption("Not yet tracked - add it as a new saved position, or dismiss it.")
     add_col, dismiss_col = st.columns(2)
     with add_col:
-        if st.button(f"Add to Saved Positions ({provider['label']})", key=f"add_opportunity_{msg['id']}"):
+        if st.button(f"Add to Saved Positions ({provider['fast_label']})", key=f"add_opportunity_{msg['id']}"):
             try:
-                with st.spinner(f"Extracting fields with {provider['label']}..."):
+                with st.spinner(f"Extracting fields with {provider['fast_label']}..."):
                     company, added = _add_opportunity_as_saved(msg, provider)
             except llm_errors.LLMError as exc:
                 st.error(str(exc))
@@ -978,7 +978,7 @@ def render() -> None:
             _scan_opportunities()
     with col3:
         if st.button(
-            f"Rescan untracked applications ({provider['label']})", key="scan_unlisted_btn"
+            f"Rescan untracked applications ({provider['fast_label']})", key="scan_unlisted_btn"
         ):
             _scan_unlisted_applications(provider)
 
@@ -1055,7 +1055,7 @@ def render() -> None:
         st.subheader(f"Application updates ({companies_with_mail})")
 
         if analyzable_companies and st.button(
-            f"Analyze all applications ({provider['label']})", key="analyze_all_mail_btn"
+            f"Analyze all applications ({provider['fast_label']})", key="analyze_all_mail_btn"
         ):
             _analyze_all_companies(analyzable_companies, results, provider)
 
@@ -1072,7 +1072,7 @@ def render() -> None:
                     for msg in company_result:
                         _render_message(msg)
                     if st.button(
-                        f"Analyze ({provider['label']})",
+                        f"Analyze ({provider['fast_label']})",
                         key=f"analyze_mail_{company}",
                     ):
                         _analyze_company(company, company_result, provider)
@@ -1093,7 +1093,7 @@ def render() -> None:
                 not in ("added", "dismissed", "skipped", "invalid")
             ]
             if pending_opportunities and st.button(
-                f"Save all as Saved Positions ({provider['label']})", key="add_all_opportunities_btn"
+                f"Save all as Saved Positions ({provider['fast_label']})", key="add_all_opportunities_btn"
             ):
                 _add_all_opportunities(pending_opportunities, provider)
             for msg in opportunities:
