@@ -2769,12 +2769,72 @@ def test_opportunities_scan_excludes_already_tracked_companies(monkeypatch):
 
     at = AppTest.from_function(_render_mail).run()
 
-    # build_company_query now also excludes the same digest senders, so
-    # match on the opportunities query's distinct "newer_than:14d" default
-    # instead of just "LinkedIn Job Alerts" (both queries contain that now).
-    opportunities_query = next(q for q in captured_queries if "newer_than:14d" in q)
-    assert '-subject:"Acme"' in opportunities_query
+    # build_company_query now also excludes the same digest senders, and
+    # all three Mail Inbox scans share the same newer_than window, so
+    # neither alone distinguishes the opportunities query anymore - only
+    # it carries the known-company "-subject:" exclusions.
+    opportunities_query = next(q for q in captured_queries if '-subject:"Acme"' in q)
     assert '-subject:"Initech"' in opportunities_query
+
+
+def test_all_three_auto_scans_use_the_narrowed_gmail_window(monkeypatch):
+    # Regression guard for a real quota-exhaustion incident: unbounded (or
+    # the 14/30-day defaults) per-company and digest searches, fired once
+    # per tracked company plus two more on every session's first Mail
+    # Inbox load, blew through Gmail's per-minute query-cost quota. Every
+    # query Mail Inbox issues must carry the scan-window value (defaulting
+    # to mail_view.DEFAULT_SCAN_WINDOW_DAYS), not whichever default
+    # gmail_client's own query builders fall back to.
+    from src import mail_view
+
+    _connect()
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+    storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
+
+    captured_queries = []
+
+    def fake_search(query, service=None, max_results=5):
+        captured_queries.append(query)
+        return []
+
+    monkeypatch.setattr(gmail_client, "search_messages", fake_search)
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert at.number_input(key=mail_view.SCAN_WINDOW_DAYS_KEY).value == mail_view.DEFAULT_SCAN_WINDOW_DAYS
+    assert len(captured_queries) == 3
+    window_clause = f"newer_than:{mail_view.DEFAULT_SCAN_WINDOW_DAYS}d"
+    assert all(window_clause in q for q in captured_queries), captured_queries
+
+
+def test_changing_scan_window_and_rescanning_uses_the_new_value(monkeypatch):
+    from src import mail_view
+
+    _connect()
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+    storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
+
+    captured_queries = []
+
+    def fake_search(query, service=None, max_results=5):
+        captured_queries.append(query)
+        return []
+
+    monkeypatch.setattr(gmail_client, "search_messages", fake_search)
+
+    at = AppTest.from_function(_render_mail).run()
+    captured_queries.clear()
+    at = at.number_input(key=mail_view.SCAN_WINDOW_DAYS_KEY).set_value(10).run()
+    at = at.button(key="scan_gmail_btn").click().run()
+
+    assert not at.exception
+    assert captured_queries
+    assert all("newer_than:10d" in q for q in captured_queries)
 
 
 def test_find_untracked_applications_filters_out_already_tracked_company_named_only_in_body(monkeypatch):

@@ -21,6 +21,17 @@ UNLISTED_KEY = "gmail_unlisted_applications"
 UNLISTED_ACTIONS_KEY = "gmail_unlisted_actions"
 UNLISTED_ERRORS_KEY = "gmail_unlisted_errors"
 UNLISTED_TRACKED_IN_KEY = "gmail_unlisted_tracked_in"
+SCAN_WINDOW_DAYS_KEY = "gmail_scan_window_days"
+
+# All three auto-scans below run once per session on every Mail Inbox page
+# load - _scan_applications alone makes one Gmail search per tracked
+# company, so an unbounded (or even the 14/30-day defaults the underlying
+# gmail_client query builders use elsewhere) window across dozens of
+# companies is what exhausted Gmail's per-minute query-cost quota in
+# practice. Narrowed by default here, trading "an update from further back
+# might not resurface" for not hitting that quota wall - user-adjustable
+# (see render()'s number_input) for whoever wants a wider or narrower one.
+DEFAULT_SCAN_WINDOW_DAYS = 3
 
 
 def _friendly_auth_error(message: str) -> str:
@@ -232,7 +243,7 @@ def _render_status_bar() -> None:
             _confirm_disconnect_dialog()
 
 
-def _scan_applications(companies: list[str]) -> None:
+def _scan_applications(companies: list[str], window_days: int) -> None:
     with st.spinner("Scanning Gmail for updates on your applications..."):
         try:
             service = gmail_client.get_service()
@@ -247,7 +258,7 @@ def _scan_applications(companies: list[str]) -> None:
 
         results: dict[str, list[dict] | Exception] = {}
         for company in companies:
-            query = gmail_client.build_company_query(company)
+            query = gmail_client.build_company_query(company, newer_than_days=window_days)
             try:
                 results[company] = gmail_client.search_messages(query, service=service, max_results=15)
             except gmail_client.GmailError as exc:
@@ -261,7 +272,7 @@ def _scan_applications(companies: list[str]) -> None:
         st.session_state.pop(ANALYSIS_KEY, None)
 
 
-def _scan_opportunities() -> None:
+def _scan_opportunities(window_days: int) -> None:
     with st.spinner("Checking for new job opportunity emails..."):
         try:
             service = gmail_client.get_service()
@@ -274,7 +285,9 @@ def _scan_opportunities() -> None:
                 r.get("company", "") for r in storage.load_saved()
             ]
             st.session_state[OPPORTUNITIES_KEY] = gmail_client.search_messages(
-                gmail_client.build_new_opportunities_query(known_companies), service=service, max_results=10
+                gmail_client.build_new_opportunities_query(known_companies, newer_than_days=window_days),
+                service=service,
+                max_results=10,
             )
             st.session_state[LAST_SYNC_KEY] = _now_label()
         except gmail_client.GmailError as exc:
@@ -282,7 +295,7 @@ def _scan_opportunities() -> None:
             st.session_state[OPPORTUNITIES_KEY] = None
 
 
-def _scan_unlisted_applications(provider: dict) -> None:
+def _scan_unlisted_applications(provider: dict, window_days: int) -> None:
     """Find application-confirmation (and referral) mail for a job this app
     doesn't already track as applied, then classify each match one at a
     time with the chosen provider - the keyword-based Gmail query is just a
@@ -320,7 +333,7 @@ def _scan_unlisted_applications(provider: dict) -> None:
             st.session_state.pop(UNLISTED_ERRORS_KEY, None)
             return
 
-        query = gmail_client.build_unlisted_applications_query()
+        query = gmail_client.build_unlisted_applications_query(newer_than_days=window_days)
         try:
             messages = gmail_client.search_messages(query, service=service, max_results=15)
         except gmail_client.GmailError as exc:
@@ -982,6 +995,18 @@ def render() -> None:
 
     _render_status_bar()
     provider = llm_providers.render_picker(key="mail_llm_provider")
+    window_days = st.number_input(
+        "Scan window (days)",
+        min_value=1,
+        max_value=90,
+        value=DEFAULT_SCAN_WINDOW_DAYS,
+        key=SCAN_WINDOW_DAYS_KEY,
+        help=(
+            "How far back each Gmail scan below looks. A wider window can hit Gmail's "
+            "per-minute search quota faster, since this app scans separately per tracked "
+            "company."
+        ),
+    )
 
     applied = storage.load_applied()
     companies = sorted(
@@ -992,24 +1017,24 @@ def render() -> None:
     # (and any rejection/opportunity/untracked-application alerts) show up
     # without a manual click.
     if companies and SCAN_RESULTS_KEY not in st.session_state:
-        _scan_applications(companies)
+        _scan_applications(companies, window_days)
     if OPPORTUNITIES_KEY not in st.session_state:
-        _scan_opportunities()
+        _scan_opportunities(window_days)
     if UNLISTED_KEY not in st.session_state:
-        _scan_unlisted_applications(provider)
+        _scan_unlisted_applications(provider, window_days)
 
     col1, col2, col3 = st.columns(3)
     with col1:
         if companies and st.button("Rescan applications", key="scan_gmail_btn"):
-            _scan_applications(companies)
+            _scan_applications(companies, window_days)
     with col2:
         if st.button("Rescan job alerts", key="scan_opportunities_btn"):
-            _scan_opportunities()
+            _scan_opportunities(window_days)
     with col3:
         if st.button(
             f"Rescan untracked applications ({provider['fast_label']})", key="scan_unlisted_btn"
         ):
-            _scan_unlisted_applications(provider)
+            _scan_unlisted_applications(provider, window_days)
 
     # Rendered after any scan above has had a chance to run this pass, so a
     # fresh sync shows up immediately instead of a run behind.

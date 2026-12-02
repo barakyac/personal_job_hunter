@@ -33,6 +33,15 @@ def test_build_company_query():
     assert gmail_client.build_company_query("  ") == ""
 
 
+def test_build_company_query_is_unbounded_by_date_unless_asked():
+    assert "newer_than" not in gmail_client.build_company_query("Acme Corp")
+
+
+def test_build_company_query_adds_newer_than_when_given():
+    query = gmail_client.build_company_query("Acme Corp", newer_than_days=3)
+    assert "newer_than:3d" in query
+
+
 def test_build_company_query_also_tries_the_part_before_the_dot_for_a_domain_shaped_name():
     """A company saved as its own domain (e.g. "Koda.security") won't
     actually be spelled that way in real mail about it - observed live,

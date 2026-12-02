@@ -367,9 +367,15 @@ def looks_like_referral(text: str) -> bool:
     return any(phrase in text for phrase in REFERRAL_PHRASES)
 
 
-def build_company_query(company: str) -> str:
+def build_company_query(company: str, newer_than_days: int | None = None) -> str:
     """Gmail search query matching mail that's actually *about* the given
     company - scoped to the subject line, not a full-text body match.
+    `newer_than_days`, when given, adds a `newer_than:{n}d` clause -
+    unbounded by default (an update on an older application still matters),
+    but Mail Inbox's own auto-scan passes one: it runs this once per
+    tracked company on every session's first page load, and an unbounded
+    per-company search repeated across dozens of companies is what blew
+    through Gmail's per-minute query-cost quota in practice.
     Every real signal email seen live so far (a referral notice, an ATS
     confirmation, an "action needed" follow-up) names the company in its
     subject; a full-text match on the body, by contrast, kept catching mail
@@ -411,7 +417,10 @@ def build_company_query(company: str) -> str:
     if len(terms) > 1:
         subject_clause = f"({subject_clause})"
     exclusions = " ".join(f"-from:({s})" for s in NEW_OPPORTUNITY_FROM_NAMES)
-    return f"{subject_clause} {exclusions}"
+    query = f"{subject_clause} {exclusions}"
+    if newer_than_days is not None:
+        query += f" newer_than:{newer_than_days}d"
+    return query
 
 
 def _exclude_known_companies(query: str, known_companies: list[str]) -> str:
