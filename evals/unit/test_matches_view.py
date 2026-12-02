@@ -543,6 +543,61 @@ def test_selecting_claude_routes_scoring_through_anthropic_client(monkeypatch):
     assert score_calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
 
 
+def test_gmail_scan_and_scoring_use_different_ollama_tiers(monkeypatch):
+    # Claude/ChatGPT have no fast/quality split (both tiers are the same
+    # model), so the Claude-routing tests above can't tell a swapped
+    # fast_model/model apart. Ollama's two tiers genuinely differ
+    # (job_extract.DEFAULT_MODEL vs ollama_client.DEFAULT_MODEL) - this
+    # proves gmail_alert_candidates (extraction) gets the fast tier while
+    # add_candidates's auto-score pass and score_matches get the quality
+    # tier, under the default provider every other test in this file
+    # already runs.
+    from src import gmail_client, job_extract, job_matching, ollama_client
+
+    monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
+
+    scan_calls = []
+    monkeypatch.setattr(
+        job_matching, "gmail_alert_candidates",
+        lambda on_progress=None, model=None, provider=None: (
+            scan_calls.append((model, provider)) or ([], [])
+        ),
+    )
+    add_calls = []
+    empty_counts = {
+        "added": 0, "invalid": 0, "already_tracked": 0, "filtered": 0,
+        "experience_filtered": 0, "experience_unknown": 0, "score_errors": [],
+    }
+    monkeypatch.setattr(
+        job_matching, "add_candidates",
+        lambda candidates, source, profile=None, model=None, provider=None: (
+            add_calls.append((model, provider)) or dict(empty_counts)
+        ),
+    )
+    score_calls = []
+    monkeypatch.setattr(
+        job_matching, "score_matches",
+        lambda targets, on_progress=None, model=None, provider=None: (
+            score_calls.append((model, provider)) or ([], 0)
+        ),
+    )
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
+    }])
+
+    at = AppTest.from_function(_render).run()
+    assert at.selectbox(key="matches_llm_provider").value == "Local (Ollama)"
+    at = at.button(key="match_scan_gmail_btn").click().run()
+    assert not at.exception
+    assert scan_calls == [(job_extract.DEFAULT_MODEL, ollama_client)]
+    assert add_calls == [(ollama_client.DEFAULT_MODEL, ollama_client)]
+
+    at = at.button(key="match_score_btn").click().run()
+    assert not at.exception
+    assert score_calls == [(ollama_client.DEFAULT_MODEL, ollama_client)]
+
+
 def test_saving_profile_persists_lists():
     at = AppTest.from_function(_render).run()
     at.text_input(key="match_titles").set_value("Backend Engineer, AI Infrastructure Engineer")

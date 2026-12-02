@@ -100,4 +100,7 @@ def render_picker(key: str) -> dict:
             if submitted and key_value.strip():
                 _save_api_key(env_var, key_value.strip())
                 st.rerun()
-    return provider
+    # A copy, not the PROVIDERS entry itself - callers receive this as a
+    # plain dict and must not be able to mutate the shared global registry
+    # through it.
+    return dict(provider)

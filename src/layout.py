@@ -354,7 +354,7 @@ def _settings_dialog() -> None:
         elif os.environ.get(env_var):
             st.caption(f"{name}: API key configured.")
         else:
-            st.caption(f"{name}: no API key yet - add one from the Assistant panel.")
+            st.caption(f"{name}: no API key yet - add one from its picker on any page that offers a provider choice.")
 
     st.markdown("**Gmail**")
     try:

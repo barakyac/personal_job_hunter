@@ -1282,6 +1282,41 @@ def test_adding_opportunity_falls_back_to_email_fields_when_refinement_fails(mon
     assert any("couldn't refine" in c.value.lower() for c in at.caption)
 
 
+def test_adding_opportunity_shows_both_captions_when_unverified_and_refine_failed(monkeypatch):
+    # unverified and refine_error are independent outcomes - a refine
+    # failure must still be visible even when the email's own fields also
+    # have something unverified, rather than one caption hiding the other
+    # (the fields+refine_error overlap the "couldn't verify" test above
+    # doesn't cover).
+    _connect_with_one_opportunity(monkeypatch)
+
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
+            "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "",
+            "unverified": ["location"],
+        },
+    )
+    monkeypatch.setattr(
+        gmail_client, "get_message_link", lambda msg_id, service=None, company="", title="": "https://acme.example/jobs/42"
+    )
+    monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "Full posting text from the link.")
+
+    def raising_extract_fields(description, model=job_extract.DEFAULT_MODEL, provider=None):
+        raise ollama_client.OllamaError("Could not reach Ollama")
+
+    monkeypatch.setattr(job_extract, "extract_fields", raising_extract_fields)
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="add_opportunity_opp-1").click().run()
+
+    assert not at.exception
+    captions = [c.value.lower() for c in at.caption]
+    assert any("couldn't refine" in c for c in captions)
+    assert any("couldn't verify" in c and "location" in c for c in captions)
+
+
 def test_dismissing_opportunity_hides_action_buttons_without_saving(monkeypatch):
     _connect_with_one_opportunity(monkeypatch)
 

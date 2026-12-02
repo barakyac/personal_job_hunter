@@ -787,16 +787,21 @@ def _render_opportunity(msg: dict, provider: dict) -> None:
     if action == "added":
         unverified = st.session_state.get(OPPORTUNITY_UNVERIFIED_KEY, {}).get(msg["id"])
         refine_error = st.session_state.get(OPPORTUNITY_REFINE_ERROR_KEY, {}).get(msg["id"])
+        # unverified and refine_error are independent outcomes (unverified
+        # fields can come from the posting page too, after a successful
+        # refine) and must both surface when both are set - an elif here
+        # would silently drop the refine failure behind the unverified
+        # caption, the exact collapsed-outcome bug this was meant to fix.
+        parts = []
+        if refine_error:
+            parts.append(
+                "with the email's own fields only - couldn't refine from the posting page "
+                f"({refine_error})"
+            )
         if unverified:
-            st.caption(
-                f"Added to Saved Positions - couldn't verify {', '.join(unverified)} against "
-                "the source text; worth a second look."
-            )
-        elif refine_error:
-            st.caption(
-                "Added to Saved Positions with the email's own fields only - couldn't refine "
-                f"from the posting page ({refine_error})."
-            )
+            parts.append(f"couldn't verify {', '.join(unverified)} against the source text; worth a second look")
+        if parts:
+            st.caption("Added to Saved Positions " + "; ".join(parts) + ".")
         else:
             st.caption("Added to Saved Positions.")
         return

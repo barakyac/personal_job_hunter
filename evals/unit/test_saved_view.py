@@ -2,7 +2,7 @@ from datetime import date
 
 from streamlit.testing.v1 import AppTest
 
-from src import fit_analysis, job_extract, saved_view, storage
+from src import fit_analysis, job_extract, ollama_client, saved_view, storage
 
 
 def _render_saved():
@@ -329,6 +329,43 @@ def test_selecting_claude_routes_calculate_fit_for_all_through_anthropic_client(
 
     assert not at.exception
     assert calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
+def test_paste_popover_and_fit_analysis_use_different_ollama_tiers(monkeypatch):
+    # Claude/ChatGPT have no fast/quality split (both tiers are the same
+    # model), so the Claude-routing tests above can't tell a swapped
+    # fast_model/model apart. Ollama's two tiers genuinely differ
+    # (job_extract.DEFAULT_MODEL vs ollama_client.DEFAULT_MODEL) - this
+    # proves the paste-popover extraction (a "simple structured copying"
+    # task) uses the fast tier while fit scoring uses the quality tier,
+    # under the default provider every other test in this file already runs.
+    extract_calls = []
+    monkeypatch.setattr(
+        job_extract, "extract_fields",
+        lambda description, model=None, provider=None: extract_calls.append((model, provider)) or {
+            "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "100k",
+        },
+    )
+    fit_calls = []
+    storage.save_resume("My resume")
+    monkeypatch.setattr(
+        fit_analysis, "analyze",
+        lambda resume_text, job, model=None, provider=None: fit_calls.append((model, provider)) or {
+            "fit_score": 9, "fit_notes": "Great fit.",
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    assert at.selectbox(key="saved_llm_provider").value == "Local (Ollama)"
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("We are Acme, hiring a Backend Engineer.")
+    at = at.button(key="create_from_paste_btn").click().run()
+    assert not at.exception
+    assert extract_calls == [(job_extract.DEFAULT_MODEL, ollama_client)]
+
+    at = at.button(key="analyze_fit_row_https://acme.example/jobs/1").click().run()
+    assert not at.exception
+    assert fit_calls == [(ollama_client.DEFAULT_MODEL, ollama_client)]
 
 
 def test_mark_applied_button_opens_dialog_without_moving():
