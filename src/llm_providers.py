@@ -1,0 +1,89 @@
+"""Shared registry of chat providers (Ollama/Claude/ChatGPT) and the
+selectbox + API-key-prompt widget used to pick one. Originally lived inline
+in chat_view.py (the only page that let the user choose a provider); moved
+here so fit scoring, job-field extraction, and mail classification can offer
+the same choice instead of being hardcoded to Ollama."""
+
+import os
+from pathlib import Path
+
+import streamlit as st
+from dotenv import set_key
+
+from src import anthropic_client, ollama_client, openai_client
+
+
+def env_path() -> Path:
+    """Resolved fresh on every call, like src/storage.py's data_dir() - see
+    that function's docstring for why a module-level constant is a trap.
+    Tests point this at a throwaway file so a key saved via the UI form
+    never lands in the real project .env."""
+    return Path(os.environ.get("JOB_HUNTER_ENV_FILE") or Path(__file__).resolve().parent.parent / ".env")
+
+
+# Each provider's "module" entry is the module itself (not a bound function
+# reference), so a monkeypatched module.chat/chat_json attribute is picked up
+# on every call instead of being captured once at import time.
+PROVIDERS = {
+    "Local (Ollama)": {
+        "module": ollama_client,
+        "model": ollama_client.DEFAULT_MODEL,
+        "error": ollama_client.OllamaError,
+        "label": f"Ollama {ollama_client.DEFAULT_MODEL}",
+        "needs_key": None,
+    },
+    "Claude": {
+        "module": anthropic_client,
+        "model": anthropic_client.DEFAULT_MODEL,
+        "error": anthropic_client.AnthropicError,
+        "label": f"Claude ({anthropic_client.DEFAULT_MODEL})",
+        "needs_key": "ANTHROPIC_API_KEY",
+    },
+    "ChatGPT": {
+        "module": openai_client,
+        "model": openai_client.DEFAULT_MODEL,
+        "error": openai_client.OpenAIError,
+        "label": f"ChatGPT ({openai_client.DEFAULT_MODEL})",
+        "needs_key": "OPENAI_API_KEY",
+    },
+}
+
+DEFAULT_PROVIDER_NAME = "Local (Ollama)"
+
+
+def _save_api_key(env_var: str, value: str) -> None:
+    """Write env_var to the local .env (gitignored) and apply it to this
+    running process immediately, so the provider works without a restart."""
+    set_key(str(env_path()), env_var, value)
+    os.environ[env_var] = value
+
+
+def render_picker(key: str) -> dict:
+    """Render a provider selectbox (session-state key = `key`), plus an
+    inline "paste your API key" form when the selected provider needs one
+    and it isn't configured yet, and return the chosen PROVIDERS entry.
+
+    Every widget key below is prefixed with `key` so two pickers rendered in
+    the same script run (e.g. a page's own picker alongside the Ask
+    Assistant overlay, which can be open on top of any page) never collide -
+    Streamlit raises on a duplicate widget key, and plain env-var-only keys
+    would do exactly that if two pickers both needed the same provider's key
+    form in the same run."""
+    provider_name = st.selectbox("Model", options=list(PROVIDERS.keys()), key=key)
+    provider = PROVIDERS[provider_name]
+    env_var = provider["needs_key"]
+    if env_var and not os.environ.get(env_var):
+        with st.form(key=f"{key}_api_key_form_{env_var}", border=False):
+            key_value = st.text_input(
+                env_var,
+                type="password",
+                placeholder=f"Paste your {provider_name} API key",
+                key=f"{key}_api_key_input_{env_var}",
+            )
+            submitted = st.form_submit_button(
+                f"Save {provider_name} key", key=f"{key}_api_key_submit_{env_var}"
+            )
+            if submitted and key_value.strip():
+                _save_api_key(env_var, key_value.strip())
+                st.rerun()
+    return provider

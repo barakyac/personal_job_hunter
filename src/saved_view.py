@@ -2,7 +2,7 @@ from datetime import date
 
 import streamlit as st
 
-from src import fit_analysis, job_extract, layout, ollama_client, storage
+from src import fit_analysis, job_extract, layout, llm_errors, llm_providers, storage
 from src.job_ingestion_services import JobIngestionService
 
 _ingestion_service = JobIngestionService()
@@ -72,7 +72,7 @@ def _mark_applied_dialog(record: dict, row_key: str) -> None:
         st.rerun()
 
 
-def _analyze_one(record: dict) -> None:
+def _analyze_one(record: dict, provider: dict) -> None:
     resume_text = storage.load_resume()
     if not resume_text.strip():
         st.error("Add a resume on the Profile page first.")
@@ -83,8 +83,8 @@ def _analyze_one(record: dict) -> None:
         return
     try:
         with st.spinner(f"Analyzing {record.get('company', '?')}..."):
-            result = fit_analysis.analyze(resume_text, records[idx])
-    except ollama_client.OllamaError as exc:
+            result = fit_analysis.analyze(resume_text, records[idx], model=provider["model"], provider=provider["module"])
+    except llm_errors.LLMError as exc:
         st.error(str(exc))
         return
     records[idx].update(result)
@@ -151,7 +151,7 @@ def _confirm_remove_dialog(record: dict, row_key: str) -> None:
             st.rerun()
 
 
-def _render_add_job_popover() -> None:
+def _render_add_job_popover(provider: dict) -> None:
     with st.popover("Add job", use_container_width=True):
         # Keys are versioned (like resume_view's supporting-document
         # uploader) so a successful create can clear the fields by
@@ -165,7 +165,7 @@ def _render_add_job_popover() -> None:
             height=200,
             key=f"paste_description_text_{paste_version}",
         )
-        if st.button(f"Create (Ollama {job_extract.DEFAULT_MODEL})", key="create_from_paste_btn"):
+        if st.button(f"Create ({provider['label']})", key="create_from_paste_btn"):
             if not link.strip():
                 st.error("Add the job link first.")
             else:
@@ -185,9 +185,11 @@ def _render_add_job_popover() -> None:
                     )
                 else:
                     try:
-                        with st.spinner(f"Extracting fields with Ollama {job_extract.DEFAULT_MODEL}..."):
-                            fields = job_extract.extract_fields(description)
-                    except ollama_client.OllamaError as exc:
+                        with st.spinner(f"Extracting fields with {provider['label']}..."):
+                            fields = job_extract.extract_fields(
+                                description, model=provider["model"], provider=provider["module"]
+                            )
+                    except llm_errors.LLMError as exc:
                         st.error(str(exc))
                     else:
                         candidate = {
@@ -252,7 +254,7 @@ def _fit_help(record: dict, preview: str) -> str | None:
     return tooltip if tooltip != preview else None
 
 
-def _render_row(record: dict, row_key: str) -> None:
+def _render_row(record: dict, row_key: str, provider: dict) -> None:
     posting_status = record.get("posting_status", storage.POSTING_STATUS_OPEN)
     closed = posting_status == storage.POSTING_STATUS_CLOSED
 
@@ -292,7 +294,7 @@ def _render_row(record: dict, row_key: str) -> None:
 
         with analyze_col:
             if st.button("Analyze fit", key=f"analyze_fit_row_{row_key}", disabled=closed):
-                _analyze_one(record)
+                _analyze_one(record, provider)
 
         with open_col:
             if record.get("link"):
@@ -310,12 +312,14 @@ def _render_row(record: dict, row_key: str) -> None:
 
 
 def render() -> None:
-    title_col, add_col = st.columns([5, 1.3], vertical_alignment="center")
+    title_col, model_col, add_col = st.columns([3.7, 1.6, 1.3], vertical_alignment="center")
     with title_col:
         st.markdown('<div class="jh-page-title">Saved Jobs</div>', unsafe_allow_html=True)
         st.caption("Roles you're considering but haven't applied to yet.")
+    with model_col:
+        provider = llm_providers.render_picker(key="saved_llm_provider")
     with add_col:
-        _render_add_job_popover()
+        _render_add_job_popover(provider)
 
     saved = storage.load_saved()
     # Closed postings always sort to the end; within each group, highest fit
@@ -338,8 +342,8 @@ def render() -> None:
             "Search", placeholder="Search company or title", key="saved_search", label_visibility="collapsed"
         )
     with toolbar_cols[2]:
-        if st.button(f"Calculate fit for all (Ollama {ollama_client.DEFAULT_MODEL})", key="calc_fit_saved_btn"):
-            _run_bulk_fit_analysis()
+        if st.button(f"Calculate fit for all ({provider['label']})", key="calc_fit_saved_btn"):
+            _run_bulk_fit_analysis(provider)
 
     visible = [r for r in saved if not (hide_closed and r.get("posting_status") == storage.POSTING_STATUS_CLOSED)]
     if search.strip():
@@ -356,7 +360,7 @@ def render() -> None:
     else:
         for i, record in enumerate(visible):
             row_key = record.get("link") or f"{record.get('company', '')}_{record.get('title', '')}_{i}"
-            _render_row(record, row_key)
+            _render_row(record, row_key, provider)
 
     with st.expander("Bulk edit table (advanced)"):
         st.caption("Edit any field directly in the grid, including ones not shown on the cards above.")
@@ -399,7 +403,7 @@ def render() -> None:
             st.caption("Unsaved changes")
 
 
-def _run_bulk_fit_analysis() -> None:
+def _run_bulk_fit_analysis(provider: dict) -> None:
     records = storage.load_saved()
     resume_text = storage.load_resume()
     targets = [
@@ -427,8 +431,8 @@ def _run_bulk_fit_analysis() -> None:
         job = records[i]
         status_box.text(f"Analyzing {job.get('company', '?')} - {job.get('title', '')}...")
         try:
-            result = fit_analysis.analyze(resume_text, job)
-        except ollama_client.OllamaError as exc:
+            result = fit_analysis.analyze(resume_text, job, model=provider["model"], provider=provider["module"])
+        except llm_errors.LLMError as exc:
             errors.append(f"{job.get('company', '?')}: {exc}")
             progress.progress((n + 1) / len(targets))
             continue

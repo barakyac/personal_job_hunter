@@ -117,6 +117,21 @@ def test_status_bar_shows_connected_email(monkeypatch):
     assert any(b.label == "Disconnect Gmail" for b in at.button)
 
 
+def test_llm_provider_picker_defaults_to_local_ollama(monkeypatch):
+    _connect()
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+    monkeypatch.setattr(gmail_client, "search_messages", lambda *a, **k: [])
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert at.selectbox(key="mail_llm_provider").value == "Local (Ollama)"
+
+
 def test_status_bar_degrades_gracefully_when_profile_lookup_fails(monkeypatch):
     _connect()
     from src import mail_view
@@ -418,7 +433,7 @@ def test_new_opportunities_section_auto_scans_and_shows_alert_banner(monkeypatch
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "", "title": "", "location": "", "salary": ""
         },
     )
@@ -663,7 +678,7 @@ def _connect_with_acme_email(monkeypatch) -> None:
 def test_analyze_button_shows_approve_and_dismiss_for_a_suggested_status_change(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         assert company == "Acme"
         assert current_status == "Applied"
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
@@ -685,7 +700,7 @@ def test_analyze_button_shows_approve_and_dismiss_for_a_suggested_status_change(
 def test_approving_a_suggestion_updates_the_applied_record(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -705,7 +720,7 @@ def test_approving_a_suggestion_updates_the_applied_record(monkeypatch):
 def test_dismissing_a_suggestion_leaves_status_unchanged(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -726,7 +741,7 @@ def test_analyze_shows_a_button_per_candidate_when_ai_finds_multiple_stages(monk
     button per candidate instead of forcing a single pick."""
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         return {
             "action": "update_status",
             "new_status": "Interview",
@@ -755,7 +770,7 @@ def test_analyze_shows_a_button_per_candidate_when_ai_finds_multiple_stages(monk
 def test_approving_one_of_several_candidates_updates_the_applied_record(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         return {
             "action": "update_status",
             "new_status": "Interview",
@@ -784,7 +799,7 @@ def test_approving_one_of_several_candidates_updates_the_applied_record(monkeypa
 def test_analyze_shows_caption_when_ai_finds_no_change(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         return {"action": "none", "new_status": "", "reason": "Just an automated notice."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -801,7 +816,7 @@ def test_analyze_shows_caption_when_ai_finds_no_change(monkeypatch):
 def test_analyze_shows_warning_when_ollama_unreachable(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def raising_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def raising_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         raise ollama_client.OllamaError("Could not reach Ollama")
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", raising_analyze)
@@ -845,7 +860,7 @@ def test_analyze_warns_when_company_has_no_single_matching_record(monkeypatch):
         ),
     )
 
-    def fail_if_called(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fail_if_called(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         raise AssertionError("analyze_company_mail should not be called when the record is ambiguous")
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fail_if_called)
@@ -861,7 +876,7 @@ def test_analyze_warns_when_company_has_no_single_matching_record(monkeypatch):
 def test_approving_a_non_rejected_status_does_not_touch_rejected_from_stage(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         return {"action": "update_status", "new_status": "First Call", "reason": "They scheduled a call."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -905,7 +920,7 @@ def test_approving_a_status_change_off_rejected_clears_rejected_from_stage(monke
         ),
     )
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         assert current_status == "Rejected"
         return {"action": "update_status", "new_status": "Interview", "reason": "They reversed course."}
 
@@ -925,7 +940,7 @@ def test_approving_a_status_change_off_rejected_clears_rejected_from_stage(monke
 def test_rescanning_clears_a_pending_suggestion(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -945,7 +960,7 @@ def test_rescanning_clears_a_pending_suggestion(monkeypatch):
 def test_approving_when_record_vanished_since_analyze_shows_warning_and_writes_nothing(monkeypatch):
     _connect_with_acme_email(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
 
     monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
@@ -1008,7 +1023,7 @@ def test_adding_opportunity_creates_saved_position_and_marks_added(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -1035,7 +1050,7 @@ def test_adding_opportunity_shows_caption_when_a_field_is_unverified(monkeypatch
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "",
             "unverified": ["location"],
         },
@@ -1054,7 +1069,7 @@ def test_adding_opportunity_fetches_link_from_message_body(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -1077,7 +1092,7 @@ def test_adding_opportunity_fetches_description_from_posting_link(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -1088,7 +1103,7 @@ def test_adding_opportunity_fetches_description_from_posting_link(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "150k"
         },
     )
@@ -1112,7 +1127,7 @@ def test_adding_opportunity_prefers_posting_company_over_misleading_snippet_gues
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "WrongCo", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -1123,7 +1138,7 @@ def test_adding_opportunity_prefers_posting_company_over_misleading_snippet_gues
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -1142,7 +1157,7 @@ def test_adding_opportunity_leaves_description_blank_when_fetch_fails(monkeypatc
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -1169,7 +1184,7 @@ def test_adding_opportunity_falls_back_to_blank_link_when_lookup_fails(monkeypat
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -1202,7 +1217,7 @@ def test_dismissing_opportunity_hides_action_buttons_without_saving(monkeypatch)
 def test_adding_opportunity_shows_error_when_ollama_unreachable(monkeypatch):
     _connect_with_one_opportunity(monkeypatch)
 
-    def raising_extract(subject, snippet, model=job_extract.DEFAULT_MODEL):
+    def raising_extract(subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None):
         raise ollama_client.OllamaError("Could not reach Ollama")
 
     monkeypatch.setattr(job_extract, "extract_opportunity_fields", raising_extract)
@@ -1266,7 +1281,7 @@ def test_analyze_all_button_hidden_when_no_matching_emails(monkeypatch):
 def test_analyze_all_analyzes_every_company_and_shows_pending_summary(monkeypatch):
     _connect_with_two_companies(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         if company == "Acme":
             return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
         return {"action": "none", "new_status": "", "reason": "Nothing new."}
@@ -1286,7 +1301,7 @@ def test_analyze_all_analyzes_every_company_and_shows_pending_summary(monkeypatc
 def test_approving_from_the_summary_updates_storage_and_clears_the_summary(monkeypatch):
     _connect_with_two_companies(monkeypatch)
 
-    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None):
         if company == "Acme":
             return {"action": "update_status", "new_status": "Rejected", "reason": "Clear rejection."}
         return {"action": "none", "new_status": "", "reason": "Nothing new."}
@@ -1341,7 +1356,7 @@ def test_analyze_all_skips_companies_already_at_a_final_outcome(monkeypatch):
 
     analyzed = []
 
-    def fake_analyze(company, current_status, messages, model=mail_analysis.DEFAULT_MODEL, applied_on=""):
+    def fake_analyze(company, current_status, messages, model=mail_analysis.DEFAULT_MODEL, applied_on="", provider=None):
         analyzed.append(company)
         return {"action": "none", "new_status": "", "reason": ""}
 
@@ -1426,7 +1441,7 @@ def _connect_with_two_opportunities(monkeypatch) -> None:
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "", "title": "", "location": "", "salary": ""
         },
     )
@@ -1453,7 +1468,7 @@ def test_save_all_adds_every_pending_opportunity(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme" if "Acme" in subject else "Globex",
             "title": "Engineer",
             "location": "",
@@ -1478,7 +1493,7 @@ def test_save_all_flags_unverified_fields_per_opportunity(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme" if "Acme" in subject else "Globex",
             "title": "Engineer",
             "location": "Nowhere",
@@ -1504,7 +1519,7 @@ def test_save_all_skips_already_handled_opportunities(monkeypatch):
 
     requested = []
 
-    def fake_extract(subject, snippet, model=job_extract.DEFAULT_MODEL):
+    def fake_extract(subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None):
         requested.append(subject)
         return {"company": "Acme", "title": "Engineer", "location": "", "salary": ""}
 
@@ -1523,7 +1538,7 @@ def test_save_all_skips_already_handled_opportunities(monkeypatch):
 def test_save_all_continues_past_a_failure_and_reports_it(monkeypatch):
     _connect_with_two_opportunities(monkeypatch)
 
-    def flaky_extract(subject, snippet, model=job_extract.DEFAULT_MODEL):
+    def flaky_extract(subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None):
         if "Acme" in subject:
             raise ollama_client.OllamaError("Could not reach Ollama")
         return {"company": "Globex", "title": "Engineer", "location": "", "salary": ""}
@@ -1558,7 +1573,7 @@ def test_save_all_reports_an_invalid_entry_separately_from_a_normal_add(monkeypa
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: (
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: (
             {"company": "", "title": "Backend Engineer", "location": "", "salary": ""}
             if "Acme" in subject
             else {"company": "Globex", "title": "Engineer", "location": "", "salary": ""}
@@ -1672,7 +1687,7 @@ def test_find_untracked_applications_classifies_and_shows_add_dismiss(monkeypatc
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""
         },
     )
@@ -1717,7 +1732,7 @@ def test_find_untracked_applications_reports_a_classification_failure_distinctly
 
     monkeypatch.setattr(gmail_client, "search_messages", fake_search)
 
-    def flaky_extract(description, model=job_extract.DEFAULT_MODEL):
+    def flaky_extract(description, model=job_extract.DEFAULT_MODEL, provider=None):
         if "Acme" in description:
             raise ollama_client.OllamaError("Could not reach Ollama")
         return {"company": "Globex", "title": "Backend Engineer", "location": "", "salary": ""}
@@ -1760,7 +1775,7 @@ def test_skipped_unlisted_application_no_longer_counts_as_pending(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""
         },
     )
@@ -1801,7 +1816,7 @@ def test_unlisted_scan_errors_are_cleared_by_a_later_failed_rescan(monkeypatch):
         ),
     )
 
-    def flaky_extract(description, model=job_extract.DEFAULT_MODEL):
+    def flaky_extract(description, model=job_extract.DEFAULT_MODEL, provider=None):
         raise ollama_client.OllamaError("Could not reach Ollama")
 
     monkeypatch.setattr(job_extract, "extract_fields", flaky_extract)
@@ -1843,7 +1858,7 @@ def test_unlisted_scan_errors_are_cleared_by_a_later_gmail_error_on_get_service(
         ),
     )
 
-    def flaky_extract(description, model=job_extract.DEFAULT_MODEL):
+    def flaky_extract(description, model=job_extract.DEFAULT_MODEL, provider=None):
         raise ollama_client.OllamaError("Could not reach Ollama")
 
     monkeypatch.setattr(job_extract, "extract_fields", flaky_extract)
@@ -1888,7 +1903,7 @@ def test_unlisted_scan_errors_are_cleared_by_a_later_gmail_error_on_search(monke
 
     monkeypatch.setattr(gmail_client, "search_messages", flaky_search)
 
-    def flaky_extract(description, model=job_extract.DEFAULT_MODEL):
+    def flaky_extract(description, model=job_extract.DEFAULT_MODEL, provider=None):
         raise ollama_client.OllamaError("Could not reach Ollama")
 
     monkeypatch.setattr(job_extract, "extract_fields", flaky_extract)
@@ -1931,7 +1946,7 @@ def test_adding_untracked_application_creates_applied_record(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -1975,7 +1990,7 @@ def test_adding_untracked_application_fetches_link_from_message_body(monkeypatch
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -2018,7 +2033,7 @@ def test_adding_untracked_application_fetches_description_from_posting_link(monk
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""
         },
     )
@@ -2061,7 +2076,7 @@ def test_dismissing_untracked_application_hides_buttons_without_saving(monkeypat
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend", "location": "", "salary": ""
         },
     )
@@ -2100,7 +2115,7 @@ def test_find_untracked_applications_skips_messages_without_a_clear_company(monk
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "", "title": "", "location": "", "salary": ""
         },
     )
@@ -2173,7 +2188,7 @@ def test_find_untracked_applications_surfaces_a_different_role_at_a_saved_compan
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Senior Backend Python Developer", "location": "", "salary": ""
         },
     )
@@ -2221,7 +2236,7 @@ def test_find_untracked_applications_falls_back_to_company_only_when_title_is_bl
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "", "location": "", "salary": ""
         },
     )
@@ -2265,7 +2280,7 @@ def test_referral_email_requires_popup_confirmation_before_adding(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Microsoft", "title": "Backend Software Engineer II", "location": "", "salary": ""
         },
     )
@@ -2303,7 +2318,7 @@ def test_add_opportunity_as_saved_skips_the_same_posting_already_saved(monkeypat
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""
         },
     )
@@ -2312,8 +2327,10 @@ def test_add_opportunity_as_saved_skips_the_same_posting_already_saved(monkeypat
     )
     monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "")
 
+    from src import llm_providers
+
     msg = {"id": "opp-1", "subject": "Backend Engineer at Acme", "snippet": "New job alert"}
-    company, added = mail_view._add_opportunity_as_saved(msg)
+    company, added = mail_view._add_opportunity_as_saved(msg, llm_providers.PROVIDERS["Local (Ollama)"])
 
     assert added is False
     assert company == "Acme"
@@ -2335,7 +2352,7 @@ def test_add_opportunity_as_saved_is_not_blocked_by_a_matching_jobs_only_hit(mon
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""
         },
     )
@@ -2344,8 +2361,10 @@ def test_add_opportunity_as_saved_is_not_blocked_by_a_matching_jobs_only_hit(mon
     )
     monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "")
 
+    from src import llm_providers
+
     msg = {"id": "opp-1", "subject": "Backend Engineer at Acme", "snippet": "New job alert"}
-    company, added = mail_view._add_opportunity_as_saved(msg)
+    company, added = mail_view._add_opportunity_as_saved(msg, llm_providers.PROVIDERS["Local (Ollama)"])
 
     assert added is True
     assert company == "Acme"
@@ -2432,7 +2451,7 @@ def test_adding_opportunity_already_saved_skips_without_duplicating(monkeypatch)
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""
         },
     )
@@ -2457,7 +2476,7 @@ def test_adding_opportunity_already_applied_skips_without_duplicating(monkeypatc
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""
         },
     )
@@ -2483,7 +2502,7 @@ def test_adding_opportunity_for_a_distinct_role_at_an_already_tracked_company_is
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Acme", "title": "Data Engineer", "location": "", "salary": ""
         },
     )
@@ -2507,7 +2526,7 @@ def test_opportunity_with_no_extractable_company_is_reported_distinctly_from_alr
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "", "title": "Backend Engineer", "location": "", "salary": ""
         },
     )
@@ -2531,7 +2550,7 @@ def test_invalid_opportunity_no_longer_counts_as_pending_for_save_all(monkeypatc
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "", "title": "Backend Engineer", "location": "", "salary": ""
         },
     )
@@ -2553,7 +2572,7 @@ def test_save_all_skips_true_duplicates_but_adds_a_distinct_role_at_the_same_com
     monkeypatch.setattr(
         job_extract,
         "extract_opportunity_fields",
-        lambda subject, snippet, model=job_extract.DEFAULT_MODEL: {
+        lambda subject, snippet, model=job_extract.DEFAULT_MODEL, provider=None: {
             # The Acme opportunity is a true duplicate (same title, no
             # link either side); the Globex one is a distinct company+role.
             "company": "Acme" if "Acme" in subject else "Globex",
@@ -2631,7 +2650,7 @@ def test_find_untracked_applications_filters_out_already_tracked_company_named_o
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=job_extract.DEFAULT_MODEL: {
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
             "company": "Plaee", "title": "Back End Engineer", "location": "", "salary": ""
         },
     )

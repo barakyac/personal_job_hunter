@@ -225,3 +225,20 @@ def test_extract_opportunity_fields_flags_unverified_value_from_llm_path(monkeyp
 
     # "Jupiter" is nowhere in the subject or snippet - the model invented it.
     assert fields["unverified"] == ["location"]
+
+
+def test_extract_fields_routes_to_the_given_provider_instead_of_ollama(monkeypatch):
+    from src import openai_client
+
+    def fail_if_called(*a, **k):
+        raise AssertionError("ollama_client.chat_json should not be called when provider=openai_client")
+
+    def fake_openai_chat_json(system, user, model=openai_client.DEFAULT_MODEL, timeout=300):
+        return {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fail_if_called)
+    monkeypatch.setattr(openai_client, "chat_json", fake_openai_chat_json)
+
+    fields = job_extract.extract_fields("Acme is hiring a Backend Engineer in Remote.", provider=openai_client)
+
+    assert fields["company"] == "Acme"

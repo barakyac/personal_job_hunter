@@ -7,7 +7,7 @@ import html
 
 import streamlit as st
 
-from src import gmail_client, job_matching, job_search_client, layout, ollama_client, storage
+from src import gmail_client, job_matching, job_search_client, layout, llm_providers, storage
 
 STATUS_FILTER_KEY = "matches_status_filter"
 
@@ -256,7 +256,7 @@ def _render_profile_editor(profile: dict) -> None:
                 _save_profile_safely({**profile, "min_fit_score": min_fit_score})
 
 
-def _scan_gmail(profile: dict) -> None:
+def _scan_gmail(profile: dict, provider: dict) -> None:
     if not gmail_client.is_connected():
         st.error("Connect Gmail on the Mail Inbox page first.")
         return
@@ -268,7 +268,9 @@ def _scan_gmail(profile: dict) -> None:
         progress.progress((n + 1) / max(total, 1))
 
     try:
-        candidates, errors = job_matching.gmail_alert_candidates(on_progress=on_progress)
+        candidates, errors = job_matching.gmail_alert_candidates(
+            on_progress=on_progress, model=provider["model"], provider=provider["module"]
+        )
     except (gmail_client.GmailAuthError, gmail_client.GmailError) as exc:
         progress.empty()
         status_box.empty()
@@ -280,14 +282,16 @@ def _scan_gmail(profile: dict) -> None:
         st.warning(error)
     with st.spinner("Scoring new matches..."):
         try:
-            counts = job_matching.add_candidates(candidates, storage.MATCH_SOURCE_GMAIL, profile)
+            counts = job_matching.add_candidates(
+                candidates, storage.MATCH_SOURCE_GMAIL, profile, model=provider["model"], provider=provider["module"]
+            )
         except OSError as exc:
             st.error(f"Could not save the new matches: {exc}")
             return
     _report(counts, "job-alert emails")
 
 
-def _search_google(profile: dict) -> None:
+def _search_google(profile: dict, provider: dict) -> None:
     queries = job_matching.search_queries(profile)
     if not queries:
         st.error("Add at least one target title or target company under \"Search Settings\" first.")
@@ -301,14 +305,16 @@ def _search_google(profile: dict) -> None:
                 st.warning(f"{query}: {exc}")
     with st.spinner("Scoring new matches..."):
         try:
-            counts = job_matching.add_candidates(candidates, storage.MATCH_SOURCE_GOOGLE, profile)
+            counts = job_matching.add_candidates(
+                candidates, storage.MATCH_SOURCE_GOOGLE, profile, model=provider["model"], provider=provider["module"]
+            )
         except OSError as exc:
             st.error(f"Could not save the new matches: {exc}")
             return
     _report(counts, "Google Jobs")
 
 
-def _score(targets: list[dict]) -> None:
+def _score(targets: list[dict], provider: dict) -> None:
     if not targets:
         st.info("Every new match already has a fit score.")
         return
@@ -320,7 +326,9 @@ def _score(targets: list[dict]) -> None:
         progress.progress(n / max(total, 1))
 
     try:
-        errors, scored = job_matching.score_matches(targets, on_progress=on_progress)
+        errors, scored = job_matching.score_matches(
+            targets, on_progress=on_progress, model=provider["model"], provider=provider["module"]
+        )
     except OSError as exc:
         progress.empty()
         status_box.empty()
@@ -486,23 +494,27 @@ def _render_header(profile: dict, unscored: list[dict]) -> None:
         st.caption("Best-fit roles from job-alert emails, Google Jobs and LinkedIn - ranked for your resume.")
     with actions_col:
         google_ready = job_search_client.is_configured()
-        scan_col, search_col, score_col, info_col = st.columns([1.5, 1.5, 1.9, 0.5], vertical_alignment="center")
+        scan_col, search_col, score_col, model_col, info_col = st.columns(
+            [1.3, 1.3, 1.6, 1.5, 0.4], vertical_alignment="center"
+        )
+        with model_col:
+            provider = llm_providers.render_picker(key="matches_llm_provider")
         with scan_col:
             if st.button("Scan job-alert emails", key="match_scan_gmail_btn", use_container_width=True):
-                _scan_gmail(profile)
+                _scan_gmail(profile, provider)
         with search_col:
             if st.button(
                 "Search Google Jobs", key="match_search_google_btn", use_container_width=True,
                 disabled=not google_ready,
                 help=None if google_ready else f"Set {job_search_client.API_KEY_ENV_VAR} to enable (serpapi.com).",
             ):
-                _search_google(profile)
+                _search_google(profile, provider)
         with score_col:
             if st.button(
-                f"Score fit (Ollama {ollama_client.DEFAULT_MODEL})", key="match_score_btn",
+                f"Score fit ({provider['label']})", key="match_score_btn",
                 use_container_width=True, disabled=not unscored,
             ):
-                _score(unscored)
+                _score(unscored, provider)
         with info_col:
             with st.popover("ℹ️", help="About LinkedIn matches"):
                 st.caption(

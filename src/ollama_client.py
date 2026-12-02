@@ -2,6 +2,8 @@ import json
 
 import requests
 
+from src import llm_errors
+
 OLLAMA_URL = "http://localhost:11434/api/chat"
 DEFAULT_MODEL = "qwen3.5:9b"
 
@@ -10,7 +12,7 @@ DEFAULT_MODEL = "qwen3.5:9b"
 NON_THINKING_OPTIONS = {"temperature": 0.7, "top_p": 0.8, "top_k": 20}
 
 
-class OllamaError(Exception):
+class OllamaError(llm_errors.LLMError):
     pass
 
 

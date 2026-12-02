@@ -1,6 +1,6 @@
 import pytest
 
-from src import fit_analysis, ollama_client, storage
+from src import fit_analysis, llm_errors, ollama_client, storage
 
 
 def test_build_prompt_includes_resume_and_job_fields():
@@ -103,7 +103,7 @@ def test_analyze_with_posting_text_raises_ollama_error_on_a_malformed_evidence_f
         ollama_client, "chat_json", lambda *a, **k: {"score": 5, "notes": "ok", "matched": True}
     )
 
-    with pytest.raises(ollama_client.OllamaError, match="Expected a list"):
+    with pytest.raises(llm_errors.LLMError, match="Expected a list"):
         fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "")
 
 
@@ -114,7 +114,7 @@ def test_analyze_with_posting_text_raises_ollama_error_when_score_is_missing(mon
     # fit_score=None, indistinguishable from a real but low score.
     monkeypatch.setattr(ollama_client, "chat_json", lambda *a, **k: {"notes": "ok"})
 
-    with pytest.raises(ollama_client.OllamaError, match="score"):
+    with pytest.raises(llm_errors.LLMError, match="score"):
         fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "")
 
 
@@ -122,7 +122,7 @@ def test_analyze_with_posting_text_raises_ollama_error_when_score_is_missing(mon
 def test_analyze_with_posting_text_raises_ollama_error_on_an_out_of_range_score(monkeypatch, bad_score):
     monkeypatch.setattr(ollama_client, "chat_json", lambda *a, **k: {"score": bad_score, "notes": "ok"})
 
-    with pytest.raises(ollama_client.OllamaError, match="score"):
+    with pytest.raises(llm_errors.LLMError, match="score"):
         fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "")
 
 
@@ -188,3 +188,22 @@ def test_analyze_many_collects_errors_without_raising(monkeypatch):
     assert len(errors) == 1
     assert "Acme" in errors[0]
     assert "fit_score" not in records[0]
+
+
+def test_analyze_routes_to_the_given_provider_instead_of_ollama(monkeypatch):
+    from src import anthropic_client
+
+    def fail_if_called(*a, **k):
+        raise AssertionError("ollama_client.chat_json should not be called when provider=anthropic_client")
+
+    def fake_anthropic_chat_json(system, user, model=anthropic_client.DEFAULT_MODEL, timeout=300):
+        return {"score": 9, "notes": "Great match via Claude."}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fail_if_called)
+    monkeypatch.setattr(anthropic_client, "chat_json", fake_anthropic_chat_json)
+    monkeypatch.setattr(fit_analysis, "fetch_posting_text", lambda link, timeout=10: "")
+
+    result = fit_analysis.analyze("resume", {"company": "Acme", "link": ""}, provider=anthropic_client)
+
+    assert result["fit_score"] == 9
+    assert result["fit_notes"] == "Great match via Claude."

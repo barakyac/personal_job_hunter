@@ -32,7 +32,7 @@ def test_scanning_gmail_shows_the_new_match_in_the_same_run(monkeypatch):
     monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
     monkeypatch.setattr(
         job_matching, "gmail_alert_candidates",
-        lambda on_progress=None: (
+        lambda on_progress=None, model=None, provider=None: (
             [{"company": "Fresh", "title": "Backend Engineer", "link": "https://fresh.example"}], [],
         ),
     )
@@ -55,7 +55,7 @@ def test_scanning_gmail_reports_candidates_dropped_for_missing_fields(monkeypatc
     monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
     monkeypatch.setattr(
         job_matching, "gmail_alert_candidates",
-        lambda on_progress=None: ([{"company": "", "title": "", "link": ""}], []),
+        lambda on_progress=None, model=None, provider=None: ([{"company": "", "title": "", "link": ""}], []),
     )
 
     at = AppTest.from_function(_render).run()
@@ -413,7 +413,9 @@ def test_score_button_shows_an_error_when_saving_fails_instead_of_crashing(monke
         "company": "High", "title": "Backend", "link": "https://high.example",
         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
     }])
-    monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None: {"fit_score": 9, "fit_notes": "ok"})
+    monkeypatch.setattr(
+        fit_analysis, "analyze", lambda resume, job, model=None, provider=None: {"fit_score": 9, "fit_notes": "ok"}
+    )
 
     def fail_to_save(records):
         raise OSError("disk full")
@@ -443,7 +445,7 @@ def test_score_button_keeps_the_failure_warning_visible_when_another_match_succe
          "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None},
     ])
 
-    def fake_analyze(resume, job, model=None):
+    def fake_analyze(resume, job, model=None, provider=None):
         if job["company"] == "Fails":
             raise ollama_client.OllamaError("model unreachable")
         return {"fit_score": 9, "fit_notes": "ok"}
@@ -462,6 +464,12 @@ def test_score_button_keeps_the_failure_warning_visible_when_another_match_succe
     # button here ("Fails" stays unscored, so it's the only such button).
     score_button = next(b for b in at.button if b.key and b.key.startswith("match_score_open_"))
     assert score_button.label == "9/10"
+
+
+def test_llm_provider_picker_defaults_to_local_ollama():
+    at = AppTest.from_function(_render).run()
+    assert not at.exception
+    assert at.selectbox(key="matches_llm_provider").value == "Local (Ollama)"
 
 
 def test_saving_profile_persists_lists():

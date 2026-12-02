@@ -2,7 +2,7 @@ import datetime as dt
 
 import streamlit as st
 
-from src import fit_analysis, gmail_client, job_extract, mail_analysis, ollama_client, storage
+from src import fit_analysis, gmail_client, job_extract, llm_errors, llm_providers, mail_analysis, storage
 from src.applications_view import _already_tracked_warning
 from src.job_ingestion_services import JobIngestionService
 
@@ -281,7 +281,7 @@ def _scan_opportunities() -> None:
             st.session_state[OPPORTUNITIES_KEY] = None
 
 
-def _scan_unlisted_applications() -> None:
+def _scan_unlisted_applications(provider: dict) -> None:
     """Find application-confirmation (and referral) mail for a job this app
     doesn't already track as applied, then classify each match one at a
     time with Ollama - the keyword-based Gmail query is just a first pass,
@@ -336,8 +336,10 @@ def _scan_unlisted_applications() -> None:
         for n, msg in enumerate(messages):
             status_box.text(f"Classifying: {msg['subject']}...")
             try:
-                fields = job_extract.extract_fields(f"{msg['subject']}\n{msg['snippet']}")
-            except ollama_client.OllamaError as exc:
+                fields = job_extract.extract_fields(
+                    f"{msg['subject']}\n{msg['snippet']}", model=provider["model"], provider=provider["module"]
+                )
+            except llm_errors.LLMError as exc:
                 # A real classification failure (Ollama down, timed out) is
                 # not the same as the model correctly finding no company in
                 # this message - both used to collapse into the same empty
@@ -360,10 +362,10 @@ def _scan_unlisted_applications() -> None:
     st.session_state[LAST_SYNC_KEY] = _now_label()
 
 
-def _analyze_company(company: str, messages: list[dict]) -> None:
-    """Ask Ollama whether this company's emails show a status change, and
-    stash the suggestion in session state - nothing is written to storage
-    until the user approves it in _render_analysis."""
+def _analyze_company(company: str, messages: list[dict], provider: dict) -> None:
+    """Ask the chosen provider whether this company's emails show a status
+    change, and stash the suggestion in session state - nothing is written
+    to storage until the user approves it in _render_analysis."""
     applied = storage.load_applied()
     index = storage.find_record_index(applied, company)
     if index is None:
@@ -377,10 +379,13 @@ def _analyze_company(company: str, messages: list[dict]) -> None:
 
     current_status = applied[index].get("status") or "Applied"
     applied_on = applied[index].get("date_applied") or ""
-    with st.spinner(f"Asking Ollama about {company}..."):
+    with st.spinner(f"Asking {provider['label']} about {company}..."):
         try:
-            suggestion = mail_analysis.analyze_company_mail(company, current_status, messages, applied_on=applied_on)
-        except ollama_client.OllamaError as exc:
+            suggestion = mail_analysis.analyze_company_mail(
+                company, current_status, messages, applied_on=applied_on,
+                model=provider["model"], provider=provider["module"],
+            )
+        except llm_errors.LLMError as exc:
             suggestion = {"action": "none", "error": str(exc), "blocking": False}
     suggestion["current_status"] = current_status
     st.session_state.setdefault(ANALYSIS_KEY, {})[company] = suggestion
@@ -436,11 +441,11 @@ def _render_manual_status_control(company: str) -> None:
             st.rerun()
 
 
-def _analyze_all_companies(companies: list[str], results: dict) -> None:
+def _analyze_all_companies(companies: list[str], results: dict, provider: dict) -> None:
     """Run _analyze_company for each given company (already filtered to
-    ones worth asking Ollama about), so the user can review every
-    suggestion in one place instead of opening each company's expander and
-    clicking "Analyze" one at a time."""
+    ones worth asking the chosen provider about), so the user can review
+    every suggestion in one place instead of opening each company's
+    expander and clicking "Analyze" one at a time."""
     analyzable = [(c, results[c]) for c in companies if isinstance(results.get(c), list) and results.get(c)]
     if not analyzable:
         return
@@ -448,7 +453,7 @@ def _analyze_all_companies(companies: list[str], results: dict) -> None:
     status_box = st.empty()
     for n, (company, messages) in enumerate(analyzable):
         status_box.text(f"Analyzing {company}...")
-        _analyze_company(company, messages)
+        _analyze_company(company, messages, provider)
         progress.progress((n + 1) / len(analyzable))
     progress.empty()
     status_box.empty()
@@ -602,7 +607,7 @@ def _fetch_description(link: str) -> str:
         return ""
 
 
-def _refine_fields_from_description(fields: dict, description: str) -> dict:
+def _refine_fields_from_description(fields: dict, description: str, provider: dict) -> dict:
     """Best-effort re-extraction of company/title/location/salary from the
     one job's own posting text (fetched via its already-disambiguated
     link), which is more trustworthy than the subject+snippet guess
@@ -611,7 +616,7 @@ def _refine_fields_from_description(fields: dict, description: str) -> dict:
     one. Falls back to the original field whenever the posting page
     doesn't state a value, or the extraction itself fails."""
     try:
-        refined = job_extract.extract_fields(description)
+        refined = job_extract.extract_fields(description, model=provider["model"], provider=provider["module"])
     except Exception:
         return fields
     merged = {
@@ -627,7 +632,7 @@ def _refine_fields_from_description(fields: dict, description: str) -> dict:
     return merged
 
 
-def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
+def _add_opportunity_as_saved(msg: dict, provider: dict) -> tuple[str, bool]:
     """Pull company/title/location/salary out of a job-alert email and add
     it as a new Saved Position, via job_extract.extract_opportunity_fields()
     (not extract_fields() - a job-alert's subject+snippet isn't a pasted job
@@ -644,7 +649,7 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     known, its posting text is fetched for the description field and,
     unlike the digest email body, is about this one job only - so it's
     used to refine the subject/snippet-based fields too (see
-    _refine_fields_from_description). Raises ollama_client.OllamaError on
+    _refine_fields_from_description). Raises llm_errors.LLMError on
     failure to extract fields; writes nothing to storage or session state
     in that case. Does not rerun - callers (single or bulk) decide when to
     do that.
@@ -665,7 +670,9 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     Callers tell the two apart via the session-state action this
     method records ("skipped" vs "invalid"), not via `company`, which is
     returned either way."""
-    fields = job_extract.extract_opportunity_fields(msg["subject"], msg["snippet"])
+    fields = job_extract.extract_opportunity_fields(
+        msg["subject"], msg["snippet"], model=provider["model"], provider=provider["module"]
+    )
     company = fields["company"]
 
     try:
@@ -678,7 +685,7 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
 
     description = _fetch_description(link)
     if description:
-        fields = _refine_fields_from_description(fields, description)
+        fields = _refine_fields_from_description(fields, description, provider)
 
     candidate = {
         "company": fields["company"],
@@ -708,7 +715,7 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     return fields["company"], True
 
 
-def _add_all_opportunities(opportunities: list[dict]) -> None:
+def _add_all_opportunities(opportunities: list[dict], provider: dict) -> None:
     """Add every not-yet-handled job-alert email as a Saved Position in one
     pass, so the user doesn't have to click "Add to Saved Positions" on
     each one individually."""
@@ -729,8 +736,8 @@ def _add_all_opportunities(opportunities: list[dict]) -> None:
     for n, msg in enumerate(pending):
         status_box.text(f"Adding {msg['subject']}...")
         try:
-            _, added = _add_opportunity_as_saved(msg)
-        except ollama_client.OllamaError as exc:
+            _, added = _add_opportunity_as_saved(msg, provider)
+        except llm_errors.LLMError as exc:
             errors.append(f"{msg['subject']}: {exc}")
         else:
             if added:
@@ -756,7 +763,7 @@ def _add_all_opportunities(opportunities: list[dict]) -> None:
     st.rerun()
 
 
-def _render_opportunity(msg: dict) -> None:
+def _render_opportunity(msg: dict, provider: dict) -> None:
     _render_message(msg)
     action = st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"])
     if action == "added":
@@ -783,11 +790,11 @@ def _render_opportunity(msg: dict) -> None:
     st.caption("Not yet tracked - add it as a new saved position, or dismiss it.")
     add_col, dismiss_col = st.columns(2)
     with add_col:
-        if st.button(f"Add to Saved Positions (Ollama {job_extract.DEFAULT_MODEL})", key=f"add_opportunity_{msg['id']}"):
+        if st.button(f"Add to Saved Positions ({provider['label']})", key=f"add_opportunity_{msg['id']}"):
             try:
-                with st.spinner(f"Extracting fields with Ollama {job_extract.DEFAULT_MODEL}..."):
-                    company, added = _add_opportunity_as_saved(msg)
-            except ollama_client.OllamaError as exc:
+                with st.spinner(f"Extracting fields with {provider['label']}..."):
+                    company, added = _add_opportunity_as_saved(msg, provider)
+            except llm_errors.LLMError as exc:
                 st.error(str(exc))
             else:
                 # The session-state action set inside _add_opportunity_as_
@@ -945,6 +952,7 @@ def render() -> None:
         return
 
     _render_status_bar()
+    provider = llm_providers.render_picker(key="mail_llm_provider")
 
     applied = storage.load_applied()
     companies = sorted(
@@ -959,7 +967,7 @@ def render() -> None:
     if OPPORTUNITIES_KEY not in st.session_state:
         _scan_opportunities()
     if UNLISTED_KEY not in st.session_state:
-        _scan_unlisted_applications()
+        _scan_unlisted_applications(provider)
 
     col1, col2, col3 = st.columns(3)
     with col1:
@@ -970,9 +978,9 @@ def render() -> None:
             _scan_opportunities()
     with col3:
         if st.button(
-            f"Rescan untracked applications (Ollama {job_extract.DEFAULT_MODEL})", key="scan_unlisted_btn"
+            f"Rescan untracked applications ({provider['label']})", key="scan_unlisted_btn"
         ):
-            _scan_unlisted_applications()
+            _scan_unlisted_applications(provider)
 
     # Rendered after any scan above has had a chance to run this pass, so a
     # fresh sync shows up immediately instead of a run behind.
@@ -1047,9 +1055,9 @@ def render() -> None:
         st.subheader(f"Application updates ({companies_with_mail})")
 
         if analyzable_companies and st.button(
-            f"Analyze all applications (Ollama {mail_analysis.DEFAULT_MODEL})", key="analyze_all_mail_btn"
+            f"Analyze all applications ({provider['label']})", key="analyze_all_mail_btn"
         ):
-            _analyze_all_companies(analyzable_companies, results)
+            _analyze_all_companies(analyzable_companies, results, provider)
 
         _render_pending_suggestions()
 
@@ -1064,10 +1072,10 @@ def render() -> None:
                     for msg in company_result:
                         _render_message(msg)
                     if st.button(
-                        f"Analyze (Ollama {mail_analysis.DEFAULT_MODEL})",
+                        f"Analyze ({provider['label']})",
                         key=f"analyze_mail_{company}",
                     ):
-                        _analyze_company(company, company_result)
+                        _analyze_company(company, company_result, provider)
                     _render_analysis(company)
                 st.divider()
                 _render_manual_status_control(company)
@@ -1085,8 +1093,8 @@ def render() -> None:
                 not in ("added", "dismissed", "skipped", "invalid")
             ]
             if pending_opportunities and st.button(
-                f"Save all as Saved Positions (Ollama {job_extract.DEFAULT_MODEL})", key="add_all_opportunities_btn"
+                f"Save all as Saved Positions ({provider['label']})", key="add_all_opportunities_btn"
             ):
-                _add_all_opportunities(pending_opportunities)
+                _add_all_opportunities(pending_opportunities, provider)
             for msg in opportunities:
-                _render_opportunity(msg)
+                _render_opportunity(msg, provider)

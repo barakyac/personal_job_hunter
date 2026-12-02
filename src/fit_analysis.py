@@ -2,7 +2,7 @@ import re
 
 import requests
 
-from src import ollama_client, storage
+from src import llm_errors, ollama_client, storage
 
 SYSTEM_PROMPT = (
     "You are a precise, no-nonsense career advisor. You compare a candidate's "
@@ -100,17 +100,24 @@ def _join_items(items) -> str:
         # from an unrelated bug - raise the same error type callers already
         # catch instead, so one malformed field reports as one error rather
         # than aborting every other record still waiting to be scored.
-        raise ollama_client.OllamaError(f"Expected a list of items, got {type(items).__name__}: {items!r}")
+        raise llm_errors.LLMError(f"Expected a list of items, got {type(items).__name__}: {items!r}")
     return "\n".join(str(item).strip() for item in items if str(item).strip())
 
 
 def analyze_with_posting_text(
-    resume_text: str, job: dict, posting_text: str, model: str = ollama_client.DEFAULT_MODEL
+    resume_text: str,
+    job: dict,
+    posting_text: str,
+    model: str = ollama_client.DEFAULT_MODEL,
+    provider=ollama_client,
 ) -> dict:
     """Score a job given posting text that's already been fetched (e.g. by the agent
-    via WebFetch, for sites a plain GET request can't reach)."""
+    via WebFetch, for sites a plain GET request can't reach). `provider` is the chat
+    client module to use (ollama_client/anthropic_client/openai_client - see
+    src/llm_providers.py) - defaults to ollama_client so every existing caller keeps
+    working unchanged."""
     prompt = build_prompt(resume_text, job, posting_text)
-    result = ollama_client.chat_json(SYSTEM_PROMPT, prompt, model=model)
+    result = provider.chat_json(SYSTEM_PROMPT, prompt, model=model)
     score = result.get("score")
     try:
         if score is None or not (1 <= float(score) <= 10):
@@ -121,7 +128,7 @@ def analyze_with_posting_text(
         # prompt asked for an integer 1-10. Without this check, callers would
         # silently store fit_score=None as if scoring had succeeded, instead
         # of this one bad response reporting as the error it actually is.
-        raise ollama_client.OllamaError(f"Model response missing a valid \"score\" (1-10): {result!r}")
+        raise llm_errors.LLMError(f"Model response missing a valid \"score\" (1-10): {result!r}")
     return {
         "fit_score": score,
         "fit_notes": result.get("notes", ""),
@@ -132,9 +139,9 @@ def analyze_with_posting_text(
     }
 
 
-def analyze(resume_text: str, job: dict, model: str = ollama_client.DEFAULT_MODEL) -> dict:
+def analyze(resume_text: str, job: dict, model: str = ollama_client.DEFAULT_MODEL, provider=ollama_client) -> dict:
     posting_text = job.get("description") or fetch_posting_text(job.get("link", ""))
-    return analyze_with_posting_text(resume_text, job, posting_text, model=model)
+    return analyze_with_posting_text(resume_text, job, posting_text, model=model, provider=provider)
 
 
 def analyze_many(
@@ -143,6 +150,7 @@ def analyze_many(
     indices: list[int],
     on_progress=None,
     model: str = ollama_client.DEFAULT_MODEL,
+    provider=ollama_client,
 ) -> list[str]:
     """Analyze records at the given indices in place. Returns error messages for failures."""
     errors = []
@@ -151,8 +159,8 @@ def analyze_many(
         if on_progress:
             on_progress(n, len(indices), job)
         try:
-            result = analyze(resume_text, job, model=model)
-        except ollama_client.OllamaError as exc:
+            result = analyze(resume_text, job, model=model, provider=provider)
+        except llm_errors.LLMError as exc:
             errors.append(f"{job.get('company', '?')}: {exc}")
             continue
         records[i].update(result)

@@ -132,6 +132,12 @@ def test_remove_personal_file_deletes_it_and_rebuilds_context():
     assert "Dear hiring manager" not in storage.load_personal_context()
 
 
+def test_llm_provider_picker_defaults_to_local_ollama():
+    at = AppTest.from_function(_render_resume).run()
+    assert not at.exception
+    assert at.selectbox(key="profile_llm_provider").value == "Local (Ollama)"
+
+
 def test_analyze_saved_jobs_requires_a_resume_first():
     at = AppTest.from_function(_render_resume).run()
 
@@ -161,7 +167,7 @@ def test_analyze_saved_jobs_scores_records_with_ollama(monkeypatch):
     monkeypatch.setattr(
         fit_analysis,
         "analyze_many",
-        lambda resume_text, records, targets, on_progress=None: (
+        lambda resume_text, records, targets, on_progress=None, model=None, provider=None: (
             records[0].__setitem__("fit_score", 8),
             records[0].__setitem__("fit_notes", "Strong match."),
             [],

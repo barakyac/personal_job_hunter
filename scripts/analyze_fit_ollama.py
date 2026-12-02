@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src import fit_analysis, ollama_client, storage
+from src import fit_analysis, llm_errors, ollama_client, storage
 
 
 def main() -> None:
@@ -47,7 +47,7 @@ def main() -> None:
         print(f"Analyzing: {label} ...", end=" ", flush=True)
         try:
             result = fit_analysis.analyze(resume_text, job, model=args.model)
-        except ollama_client.OllamaError as exc:
+        except llm_errors.LLMError as exc:
             print(f"FAILED ({exc})")
             continue
         records[i].update(result)

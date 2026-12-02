@@ -83,6 +83,7 @@ def analyze_company_mail(
     messages: list[dict],
     model: str = DEFAULT_MODEL,
     applied_on: str = "",
+    provider=ollama_client,
 ) -> dict:
     """Decide whether a company's matched emails show a status change.
 
@@ -130,7 +131,9 @@ def analyze_company_mail(
     "candidates": [{"new_status": str, "reason": str}, ...]} - "new_status"/"reason"
     is always candidates[0] (kept for callers that only want the single best
     guess); "candidates" is omitted when action is "none". Never writes
-    anything; the caller decides whether to act on it."""
+    anything; the caller decides whether to act on it. `provider` is the chat
+    client module to use (see src/llm_providers.py) - defaults to
+    ollama_client so every existing caller keeps working unchanged."""
     if not messages:
         return {"action": "none", "new_status": "", "reason": ""}
 
@@ -156,7 +159,7 @@ def analyze_company_mail(
             }
 
     prompt = build_prompt(company, messages)
-    result = ollama_client.chat_json(SYSTEM_PROMPT, prompt, model=model)
+    result = provider.chat_json(SYSTEM_PROMPT, prompt, model=model)
     if not isinstance(result, dict):
         return {"action": "none", "new_status": "", "reason": ""}
 

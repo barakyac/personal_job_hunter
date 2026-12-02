@@ -60,14 +60,17 @@ def unverified_fields(fields: dict, source_text: str) -> list[str]:
     return flagged
 
 
-def extract_fields(description: str, model: str = DEFAULT_MODEL) -> dict:
+def extract_fields(description: str, model: str = DEFAULT_MODEL, provider=ollama_client) -> dict:
     """Pull company/title/location/salary out of pasted job description
     text. The returned dict also carries "unverified": the names of any
     fields whose value doesn't actually appear in that text (see
     unverified_fields) - callers can use it to flag a value worth a second
-    look instead of trusting it outright."""
+    look instead of trusting it outright. `provider` is the chat client
+    module to use (ollama_client/anthropic_client/openai_client - see
+    src/llm_providers.py) - defaults to ollama_client so every existing
+    caller keeps working unchanged."""
     prompt = build_prompt(description)
-    result = ollama_client.chat_json(SYSTEM_PROMPT, prompt, model=model)
+    result = provider.chat_json(SYSTEM_PROMPT, prompt, model=model)
     fields = _normalize_fields(result)
     fields["unverified"] = unverified_fields(fields, description)
     return fields
@@ -113,7 +116,7 @@ Extract these fields. Respond ONLY with JSON in this exact shape:
   "salary": "<salary/compensation if stated, else empty string>"}}"""
 
 
-def extract_opportunity_fields(subject: str, snippet: str, model: str = DEFAULT_MODEL) -> dict:
+def extract_opportunity_fields(subject: str, snippet: str, model: str = DEFAULT_MODEL, provider=ollama_client) -> dict:
     """Pull company/title/location/salary out of a job-alert email (as
     opposed to extract_fields(), which expects a full pasted job posting).
 
@@ -122,7 +125,9 @@ def extract_opportunity_fields(subject: str, snippet: str, model: str = DEFAULT_
     snippet issue described there. Every other alert shape (LinkedIn's
     "<company> is hiring: <title>", a bare "<company> <title>" with no
     separator, ...) falls back to the LLM, with a prompt that explicitly
-    warns it the snippet may not belong to the subject's job."""
+    warns it the snippet may not belong to the subject's job. `provider` is
+    the chat client module to use (see src/llm_providers.py) - defaults to
+    ollama_client so every existing caller keeps working unchanged."""
     match = _GLASSDOOR_DIGEST_RE.match(subject.strip())
     if match:
         return {
@@ -134,7 +139,7 @@ def extract_opportunity_fields(subject: str, snippet: str, model: str = DEFAULT_
             "unverified": [],
         }
     prompt = build_opportunity_prompt(subject, snippet)
-    result = ollama_client.chat_json(OPPORTUNITY_SYSTEM_PROMPT, prompt, model=model)
+    result = provider.chat_json(OPPORTUNITY_SYSTEM_PROMPT, prompt, model=model)
     fields = _normalize_fields(result)
     fields["unverified"] = unverified_fields(fields, f"{subject}\n{snippet}")
     return fields

@@ -402,7 +402,7 @@ def test_add_candidates_leaves_an_explicit_posting_status_alone():
 def test_add_candidates_auto_scores_new_matches_against_the_resume(monkeypatch):
     storage.save_resume("Experienced backend engineer.")
     monkeypatch.setattr(
-        fit_analysis, "analyze", lambda resume, job, model=None: {"fit_score": 8, "fit_notes": "Great fit."}
+        fit_analysis, "analyze", lambda resume, job, model=None, provider=None: {"fit_score": 8, "fit_notes": "Great fit."}
     )
     counts = job_matching.add_candidates([_job()], "src")
     assert counts["score_errors"] == []
@@ -416,7 +416,7 @@ def test_add_candidates_does_not_rescore_a_candidate_that_already_has_a_fit_scor
     analyze_calls = []
     monkeypatch.setattr(
         fit_analysis, "analyze",
-        lambda resume, job, model=None: analyze_calls.append(job) or {"fit_score": 1, "fit_notes": "x"},
+        lambda resume, job, model=None, provider=None: analyze_calls.append(job) or {"fit_score": 1, "fit_notes": "x"},
     )
     job_matching.add_candidates([_job(fit_score=9, fit_notes="pre-scored")], "src")
     assert analyze_calls == []
@@ -980,7 +980,7 @@ def test_set_status_rejects_an_unknown_status():
 def test_score_matches_writes_scores_and_reports_errors(monkeypatch):
     storage.save_resume("Backend engineer, Python")
 
-    def fake_analyze(resume, job, model=None):
+    def fake_analyze(resume, job, model=None, provider=None):
         if job["company"] == "Broken":
             raise ollama_client.OllamaError("down")
         return {"fit_score": 9, "fit_notes": "strong"}
@@ -1009,7 +1009,7 @@ def test_score_matches_reports_an_error_when_the_record_is_gone_by_write_time(mo
     storage.save_resume("Backend engineer, Python")
     job_matching.add_candidates([_job()], "src")
     target = storage.load_matched()[0]
-    monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None: {"fit_score": 9, "fit_notes": "ok"})
+    monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None, provider=None: {"fit_score": 9, "fit_notes": "ok"})
     storage.save_matched([])  # simulate the record disappearing mid-batch
 
     errors, scored = job_matching.score_matches([target])
@@ -1043,6 +1043,25 @@ def test_score_matches_needs_a_resume_regardless_of_batch_size():
     assert scored == 0
 
 
+def test_score_matches_forwards_provider_to_fit_analysis(monkeypatch):
+    from src import anthropic_client
+
+    storage.save_resume("Backend engineer, Python")
+    job_matching.add_candidates([_job()], "src")
+    seen = {}
+
+    def fake_analyze(resume, job, model=None, provider=None):
+        seen["provider"] = provider
+        return {"fit_score": 9, "fit_notes": "ok"}
+
+    monkeypatch.setattr(fit_analysis, "analyze", fake_analyze)
+    errors, scored = job_matching.score_matches(storage.load_matched(), provider=anthropic_client)
+
+    assert errors == []
+    assert scored == 1
+    assert seen["provider"] is anthropic_client
+
+
 # --- gmail source ----------------------------------------------------------
 
 def test_gmail_alert_candidates_extracts_fields_and_link(monkeypatch):
@@ -1055,7 +1074,7 @@ def test_gmail_alert_candidates_extracts_fields_and_link(monkeypatch):
 
     monkeypatch.setattr(gmail_client, "search_messages", fake_search)
     monkeypatch.setattr(job_extract, "extract_opportunity_fields",
-                        lambda s, sn: {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""})
+                        lambda s, sn, model=None, provider=None: {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""})
     monkeypatch.setattr(gmail_client, "get_message_link",
                         lambda mid, service=None, company="", title="": "https://www.linkedin.com/comm/jobs/view/9")
 
@@ -1081,7 +1100,7 @@ def test_gmail_alert_candidates_does_not_exclude_a_tracked_companys_new_role(mon
                                                    "snippet": "..."}],
     )
     monkeypatch.setattr(job_extract, "extract_opportunity_fields",
-                        lambda s, sn: {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""})
+                        lambda s, sn, model=None, provider=None: {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""})
     monkeypatch.setattr(gmail_client, "get_message_link",
                         lambda mid, service=None, company="", title="": "https://acme.example/jobs/2")
 
@@ -1102,7 +1121,7 @@ def test_gmail_alert_candidates_keeps_going_without_a_link(monkeypatch):
     monkeypatch.setattr(gmail_client, "search_messages",
                         lambda q, service=None, max_results=5: [{"id": "m1", "subject": "s", "snippet": ""}])
     monkeypatch.setattr(job_extract, "extract_opportunity_fields",
-                        lambda s, sn: {"company": "Acme", "title": "T", "location": "", "salary": ""})
+                        lambda s, sn, model=None, provider=None: {"company": "Acme", "title": "T", "location": "", "salary": ""})
 
     def boom(*a, **k):
         raise RuntimeError("body read failed")
@@ -1111,6 +1130,26 @@ def test_gmail_alert_candidates_keeps_going_without_a_link(monkeypatch):
     candidates, errors = job_matching.gmail_alert_candidates(service=object())
     assert candidates[0]["link"] == ""
     assert any("body read failed" in e for e in errors)
+
+
+def test_gmail_alert_candidates_forwards_provider_to_job_extract(monkeypatch):
+    from src import anthropic_client
+
+    seen = {}
+    monkeypatch.setattr(gmail_client, "search_messages",
+                        lambda q, service=None, max_results=5: [{"id": "m1", "subject": "s", "snippet": ""}])
+    monkeypatch.setattr(gmail_client, "get_message_link", lambda mid, service=None, company="", title="": "")
+
+    def fake_extract(subject, snippet, model=None, provider=None):
+        seen["provider"] = provider
+        return {"company": "Acme", "title": "T", "location": "", "salary": ""}
+
+    monkeypatch.setattr(job_extract, "extract_opportunity_fields", fake_extract)
+
+    candidates, errors = job_matching.gmail_alert_candidates(service=object(), provider=anthropic_client)
+
+    assert errors == []
+    assert seen["provider"] is anthropic_client
 
 
 def test_search_queries_combine_titles_and_keywords():
