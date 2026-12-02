@@ -124,8 +124,8 @@ def test_shows_api_key_form_when_claude_selected_without_api_key(monkeypatch):
     at.selectbox(key="assistant_provider").select("Claude").run()
 
     assert not at.exception
-    assert at.text_input(key="api_key_input_ANTHROPIC_API_KEY") is not None
-    assert at.button(key="api_key_submit_ANTHROPIC_API_KEY") is not None
+    assert at.text_input(key="assistant_provider_api_key_input_ANTHROPIC_API_KEY") is not None
+    assert at.button(key="assistant_provider_api_key_submit_ANTHROPIC_API_KEY") is not None
 
 
 def test_shows_api_key_form_when_chatgpt_selected_without_api_key(monkeypatch):
@@ -135,7 +135,7 @@ def test_shows_api_key_form_when_chatgpt_selected_without_api_key(monkeypatch):
     at.selectbox(key="assistant_provider").select("ChatGPT").run()
 
     assert not at.exception
-    assert at.text_input(key="api_key_input_OPENAI_API_KEY") is not None
+    assert at.text_input(key="assistant_provider_api_key_input_OPENAI_API_KEY") is not None
 
 
 def test_no_api_key_form_once_key_is_set(monkeypatch):
@@ -146,7 +146,7 @@ def test_no_api_key_form_once_key_is_set(monkeypatch):
 
     assert not at.exception
     with pytest.raises(KeyError):
-        at.text_input(key="api_key_input_ANTHROPIC_API_KEY")
+        at.text_input(key="assistant_provider_api_key_input_ANTHROPIC_API_KEY")
 
 
 def test_submitting_api_key_form_saves_to_env_file_and_current_process(monkeypatch):
@@ -156,8 +156,8 @@ def test_submitting_api_key_form_saves_to_env_file_and_current_process(monkeypat
 
     at = AppTest.from_function(_render_chat).run()
     at.selectbox(key="assistant_provider").select("Claude").run()
-    at.text_input(key="api_key_input_ANTHROPIC_API_KEY").set_value("sk-ant-test-123")
-    at.button(key="api_key_submit_ANTHROPIC_API_KEY").click().run()
+    at.text_input(key="assistant_provider_api_key_input_ANTHROPIC_API_KEY").set_value("sk-ant-test-123")
+    at.button(key="assistant_provider_api_key_submit_ANTHROPIC_API_KEY").click().run()
 
     assert not at.exception
     assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-test-123"
@@ -165,7 +165,7 @@ def test_submitting_api_key_form_saves_to_env_file_and_current_process(monkeypat
     assert "sk-ant-test-123" in chat_view.env_path().read_text()
     # the form disappears once the key is set
     with pytest.raises(KeyError):
-        at.text_input(key="api_key_input_ANTHROPIC_API_KEY")
+        at.text_input(key="assistant_provider_api_key_input_ANTHROPIC_API_KEY")
 
 
 def test_sending_a_message_routes_to_claude_when_selected(monkeypatch):

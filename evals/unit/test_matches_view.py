@@ -32,7 +32,7 @@ def test_scanning_gmail_shows_the_new_match_in_the_same_run(monkeypatch):
     monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
     monkeypatch.setattr(
         job_matching, "gmail_alert_candidates",
-        lambda on_progress=None: (
+        lambda on_progress=None, model=None, provider=None: (
             [{"company": "Fresh", "title": "Backend Engineer", "link": "https://fresh.example"}], [],
         ),
     )
@@ -55,7 +55,7 @@ def test_scanning_gmail_reports_candidates_dropped_for_missing_fields(monkeypatc
     monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
     monkeypatch.setattr(
         job_matching, "gmail_alert_candidates",
-        lambda on_progress=None: ([{"company": "", "title": "", "link": ""}], []),
+        lambda on_progress=None, model=None, provider=None: ([{"company": "", "title": "", "link": ""}], []),
     )
 
     at = AppTest.from_function(_render).run()
@@ -413,7 +413,9 @@ def test_score_button_shows_an_error_when_saving_fails_instead_of_crashing(monke
         "company": "High", "title": "Backend", "link": "https://high.example",
         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
     }])
-    monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None: {"fit_score": 9, "fit_notes": "ok"})
+    monkeypatch.setattr(
+        fit_analysis, "analyze", lambda resume, job, model=None, provider=None: {"fit_score": 9, "fit_notes": "ok"}
+    )
 
     def fail_to_save(records):
         raise OSError("disk full")
@@ -443,7 +445,7 @@ def test_score_button_keeps_the_failure_warning_visible_when_another_match_succe
          "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None},
     ])
 
-    def fake_analyze(resume, job, model=None):
+    def fake_analyze(resume, job, model=None, provider=None):
         if job["company"] == "Fails":
             raise ollama_client.OllamaError("model unreachable")
         return {"fit_score": 9, "fit_notes": "ok"}
@@ -462,6 +464,138 @@ def test_score_button_keeps_the_failure_warning_visible_when_another_match_succe
     # button here ("Fails" stays unscored, so it's the only such button).
     score_button = next(b for b in at.button if b.key and b.key.startswith("match_score_open_"))
     assert score_button.label == "9/10"
+
+
+def test_llm_provider_picker_defaults_to_local_ollama():
+    at = AppTest.from_function(_render).run()
+    assert not at.exception
+    assert at.selectbox(key="matches_llm_provider").value == "Local (Ollama)"
+
+
+def test_selecting_claude_routes_gmail_scan_and_scoring_through_anthropic_client(monkeypatch):
+    # The central promise of per-page provider pickers is that picking
+    # something other than Ollama actually changes which client gets
+    # called - this was previously unverified above the llm_providers.py/
+    # job_matching.py unit-test layer, so a dropped `provider=` kwarg in
+    # this view (silently falling back to Ollama regardless of what's
+    # selected here) would have passed every other test in this file.
+    from src import anthropic_client, gmail_client, job_matching
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
+
+    scan_calls = []
+    monkeypatch.setattr(
+        job_matching, "gmail_alert_candidates",
+        lambda on_progress=None, model=None, provider=None: (
+            scan_calls.append((model, provider)) or ([], [])
+        ),
+    )
+    add_calls = []
+    empty_counts = {
+        "added": 0, "invalid": 0, "already_tracked": 0, "filtered": 0,
+        "experience_filtered": 0, "experience_unknown": 0, "score_errors": [],
+    }
+    monkeypatch.setattr(
+        job_matching, "add_candidates",
+        lambda candidates, source, profile=None, model=None, provider=None: (
+            add_calls.append((model, provider)) or dict(empty_counts)
+        ),
+    )
+
+    at = AppTest.from_function(_render).run()
+    at.selectbox(key="matches_llm_provider").select("Claude").run()
+    at = at.button(key="match_scan_gmail_btn").click().run()
+
+    assert not at.exception
+    assert scan_calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+    assert add_calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
+def test_selecting_claude_routes_scoring_through_anthropic_client(monkeypatch):
+    # _score() forwards provider["model"]/provider["module"] to
+    # job_matching.score_matches() separately from the gmail-scan/add path
+    # covered above (which goes through job_matching.add_candidates
+    # instead) - neither call being tested proves the other is wired up,
+    # so a dropped `provider=` kwarg here would have passed every existing
+    # test in this file.
+    from src import anthropic_client, job_matching
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
+    }])
+
+    score_calls = []
+    monkeypatch.setattr(
+        job_matching, "score_matches",
+        lambda targets, on_progress=None, model=None, provider=None: (
+            score_calls.append((model, provider)) or ([], 1)
+        ),
+    )
+
+    at = AppTest.from_function(_render).run()
+    at.selectbox(key="matches_llm_provider").select("Claude").run()
+    at = at.button(key="match_score_btn").click().run()
+
+    assert not at.exception
+    assert score_calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
+def test_gmail_scan_and_scoring_use_different_ollama_tiers(monkeypatch):
+    # Claude/ChatGPT have no fast/quality split (both tiers are the same
+    # model), so the Claude-routing tests above can't tell a swapped
+    # fast_model/model apart. Ollama's two tiers genuinely differ
+    # (job_extract.DEFAULT_MODEL vs ollama_client.DEFAULT_MODEL) - this
+    # proves gmail_alert_candidates (extraction) gets the fast tier while
+    # add_candidates's auto-score pass and score_matches get the quality
+    # tier, under the default provider every other test in this file
+    # already runs.
+    from src import gmail_client, job_extract, job_matching, ollama_client
+
+    monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
+
+    scan_calls = []
+    monkeypatch.setattr(
+        job_matching, "gmail_alert_candidates",
+        lambda on_progress=None, model=None, provider=None: (
+            scan_calls.append((model, provider)) or ([], [])
+        ),
+    )
+    add_calls = []
+    empty_counts = {
+        "added": 0, "invalid": 0, "already_tracked": 0, "filtered": 0,
+        "experience_filtered": 0, "experience_unknown": 0, "score_errors": [],
+    }
+    monkeypatch.setattr(
+        job_matching, "add_candidates",
+        lambda candidates, source, profile=None, model=None, provider=None: (
+            add_calls.append((model, provider)) or dict(empty_counts)
+        ),
+    )
+    score_calls = []
+    monkeypatch.setattr(
+        job_matching, "score_matches",
+        lambda targets, on_progress=None, model=None, provider=None: (
+            score_calls.append((model, provider)) or ([], 0)
+        ),
+    )
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
+    }])
+
+    at = AppTest.from_function(_render).run()
+    assert at.selectbox(key="matches_llm_provider").value == "Local (Ollama)"
+    at = at.button(key="match_scan_gmail_btn").click().run()
+    assert not at.exception
+    assert scan_calls == [(job_extract.DEFAULT_MODEL, ollama_client)]
+    assert add_calls == [(ollama_client.DEFAULT_MODEL, ollama_client)]
+
+    at = at.button(key="match_score_btn").click().run()
+    assert not at.exception
+    assert score_calls == [(ollama_client.DEFAULT_MODEL, ollama_client)]
 
 
 def test_saving_profile_persists_lists():

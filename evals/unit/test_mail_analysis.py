@@ -323,3 +323,20 @@ def test_analyze_company_mail_deduplicates_a_repeated_stage(monkeypatch):
     result = mail_analysis.analyze_company_mail("Acme", "Applied", MESSAGES)
 
     assert result["candidates"] == [{"new_status": "Interview", "reason": "First mention."}]
+
+
+def test_analyze_company_mail_routes_to_the_given_provider_instead_of_ollama(monkeypatch):
+    from src import anthropic_client
+
+    def fail_if_called(*a, **k):
+        raise AssertionError("ollama_client.chat_json should not be called when provider=anthropic_client")
+
+    def fake_anthropic_chat_json(system, user, model=anthropic_client.DEFAULT_MODEL, timeout=300):
+        return {"stages": [{"status": "Interview", "reason": "Via Claude."}]}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fail_if_called)
+    monkeypatch.setattr(anthropic_client, "chat_json", fake_anthropic_chat_json)
+
+    result = mail_analysis.analyze_company_mail("Acme", "Applied", MESSAGES, provider=anthropic_client)
+
+    assert result["candidates"] == [{"new_status": "Interview", "reason": "Via Claude."}]

@@ -2,7 +2,7 @@ import io
 
 import streamlit as st
 
-from src import fit_analysis, ollama_client, resume_extract, storage
+from src import fit_analysis, llm_providers, resume_extract, storage
 
 RESUME_KEY = "resume_text_area"
 
@@ -123,15 +123,17 @@ def render() -> None:
     st.subheader("Work information & fit")
     st.caption("How your resume and supporting documents score against positions you're tracking.")
 
+    provider = llm_providers.render_picker(key="profile_llm_provider")
+
     st.markdown("**Fit - Saved Positions**")
-    st.caption(f"Scored locally with Ollama ({ollama_client.DEFAULT_MODEL}). A full batch can take a while.")
-    if st.button(f"Analyze all saved jobs (Ollama {ollama_client.DEFAULT_MODEL})"):
-        _run_batch_analysis(storage.load_saved, storage.save_saved, filter_status=None)
+    st.caption(f"Scored with {provider['label']}. A full batch can take a while.")
+    if st.button(f"Analyze all saved jobs ({provider['label']})"):
+        _run_batch_analysis(storage.load_saved, storage.save_saved, filter_status=None, provider=provider)
     _render_fit_list(storage.load_saved())
 
     st.markdown("**Fit - First Call Applications**")
-    if st.button(f"Analyze First Call applications (Ollama {ollama_client.DEFAULT_MODEL})"):
-        _run_batch_analysis(storage.load_applied, storage.save_applied, filter_status="First Call")
+    if st.button(f"Analyze First Call applications ({provider['label']})"):
+        _run_batch_analysis(storage.load_applied, storage.save_applied, filter_status="First Call", provider=provider)
     applied = [r for r in storage.load_applied() if (r.get("status") or "") == "First Call"]
     _render_fit_list(applied)
 
@@ -150,7 +152,7 @@ def _rebuild_personal_context() -> None:
     storage.save_personal_context("\n\n".join(parts))
 
 
-def _run_batch_analysis(loader, saver, filter_status: str | None) -> None:
+def _run_batch_analysis(loader, saver, filter_status: str | None, provider: dict) -> None:
     resume_text = st.session_state.get(RESUME_KEY, "")
     if not resume_text.strip():
         st.error("Add a resume above first.")
@@ -172,7 +174,9 @@ def _run_batch_analysis(loader, saver, filter_status: str | None) -> None:
         status_box.text(f"Analyzing {job.get('company', '?')} - {job.get('title', '')}...")
         progress.progress(n / total)
 
-    errors = fit_analysis.analyze_many(resume_text, records, targets, on_progress=on_progress)
+    errors = fit_analysis.analyze_many(
+        resume_text, records, targets, on_progress=on_progress, model=provider["model"], provider=provider["module"]
+    )
     progress.progress(1.0)
     status_box.empty()
 

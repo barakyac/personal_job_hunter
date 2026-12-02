@@ -1,6 +1,6 @@
-import json
-
 import requests
+
+from src import llm_errors
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
 DEFAULT_MODEL = "qwen3.5:9b"
@@ -10,7 +10,7 @@ DEFAULT_MODEL = "qwen3.5:9b"
 NON_THINKING_OPTIONS = {"temperature": 0.7, "top_p": 0.8, "top_k": 20}
 
 
-class OllamaError(Exception):
+class OllamaError(llm_errors.LLMError):
     pass
 
 
@@ -49,20 +49,11 @@ def chat_json(system: str, user: str, model: str = DEFAULT_MODEL, timeout: int =
         },
         timeout,
     )
-    try:
-        parsed = json.loads(content)
-    except json.JSONDecodeError as exc:
-        raise OllamaError(f"Ollama returned non-JSON content: {content!r}") from exc
-    if not isinstance(parsed, dict):
-        # json.loads happily parses a list, number, string or null as valid
-        # JSON - none of which is the object every caller here expects and
-        # immediately calls .get(...) on. Surfacing that as an OllamaError
-        # (instead of letting an AttributeError/TypeError leak from deep
-        # inside a caller) keeps it inside whichever try/except that caller
-        # already has around this call, so one bad response reports as one
-        # error instead of crashing an entire batch.
-        raise OllamaError(f"Ollama returned {type(parsed).__name__}, expected a JSON object: {parsed!r}")
-    return parsed
+    # Delegates the JSON-object validation itself to the shared helper (also
+    # used by anthropic_client/openai_client) so a malformed response reports
+    # the same way, naming this provider, regardless of which one is active -
+    # see llm_errors.parse_json_object's own docstring for why.
+    return llm_errors.parse_json_object(content, OllamaError, "Ollama")
 
 
 def chat(messages: list[dict], model: str = DEFAULT_MODEL, timeout: int = 300) -> str:

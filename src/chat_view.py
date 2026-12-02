@@ -1,18 +1,15 @@
-import os
-from pathlib import Path
 from typing import Callable
 
 import streamlit as st
-from dotenv import set_key
 
-from src import anthropic_client, ollama_client, openai_client, storage
+from src import llm_errors, llm_providers, storage
 
-def env_path() -> Path:
-    """Resolved fresh on every call, like src/storage.py's data_dir() - see
-    that function's docstring for why a module-level constant is a trap.
-    Tests point this at a throwaway file so a key saved via the UI form
-    never lands in the real project .env."""
-    return Path(os.environ.get("JOB_HUNTER_ENV_FILE") or Path(__file__).resolve().parent.parent / ".env")
+# Re-exported for backward compatibility - evals/unit/conftest.py and
+# src/layout.py's Settings dialog both reference these by their chat_view.*
+# name; the real implementations now live in llm_providers (see that
+# module's docstring for why) so every other page can reuse them too.
+env_path = llm_providers.env_path
+PROVIDERS = llm_providers.PROVIDERS
 
 SYSTEM_PROMPT_TEMPLATE = """You are a helpful assistant built into this user's personal job-hunting \
 dashboard. You can help with job search strategy, resume feedback, interview prep, and questions \
@@ -24,40 +21,6 @@ and direct.
 
 SESSION_KEY = "chat_messages"
 PROVIDER_SESSION_KEY = "assistant_provider"
-
-# Each provider's "chat" entry is the module itself (not a bound function
-# reference), so a monkeypatched module.chat attribute is picked up on every
-# call instead of being captured once at import time.
-PROVIDERS = {
-    "Local (Ollama)": {
-        "module": ollama_client,
-        "model": ollama_client.DEFAULT_MODEL,
-        "error": ollama_client.OllamaError,
-        "label": f"Ollama {ollama_client.DEFAULT_MODEL}",
-        "needs_key": None,
-    },
-    "Claude": {
-        "module": anthropic_client,
-        "model": anthropic_client.DEFAULT_MODEL,
-        "error": anthropic_client.AnthropicError,
-        "label": f"Claude ({anthropic_client.DEFAULT_MODEL})",
-        "needs_key": "ANTHROPIC_API_KEY",
-    },
-    "ChatGPT": {
-        "module": openai_client,
-        "model": openai_client.DEFAULT_MODEL,
-        "error": openai_client.OpenAIError,
-        "label": f"ChatGPT ({openai_client.DEFAULT_MODEL})",
-        "needs_key": "OPENAI_API_KEY",
-    },
-}
-
-
-def _save_api_key(env_var: str, value: str) -> None:
-    """Write env_var to the local .env (gitignored) and apply it to this
-    running process immediately, so the provider works without a restart."""
-    set_key(str(env_path()), env_var, value)
-    os.environ[env_var] = value
 
 
 def _build_context() -> str:
@@ -93,26 +56,8 @@ def render(on_hide: Callable[[], None] | None = None) -> None:
     else:
         st.subheader("Assistant")
 
-    provider_name = st.selectbox(
-        "Model", options=list(PROVIDERS.keys()), key=PROVIDER_SESSION_KEY
-    )
-    provider = PROVIDERS[provider_name]
+    provider = llm_providers.render_picker(key=PROVIDER_SESSION_KEY)
     st.caption(provider["label"])
-    env_var = provider["needs_key"]
-    if env_var and not os.environ.get(env_var):
-        with st.form(key=f"api_key_form_{env_var}", border=False):
-            key_value = st.text_input(
-                f"{env_var}",
-                type="password",
-                placeholder=f"Paste your {provider_name} API key",
-                key=f"api_key_input_{env_var}",
-            )
-            submitted = st.form_submit_button(
-                f"Save {provider_name} key", key=f"api_key_submit_{env_var}"
-            )
-            if submitted and key_value.strip():
-                _save_api_key(env_var, key_value.strip())
-                st.rerun()
 
     if SESSION_KEY not in st.session_state:
         st.session_state[SESSION_KEY] = []
@@ -138,7 +83,7 @@ def render(on_hide: Callable[[], None] | None = None) -> None:
             with st.spinner(f"Thinking with {provider['label']}..."):
                 try:
                     reply = provider["module"].chat(messages, model=provider["model"])
-                except provider["error"] as exc:
+                except llm_errors.LLMError as exc:
                     reply = str(exc)
             st.write(reply)
 

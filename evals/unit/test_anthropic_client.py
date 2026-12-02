@@ -131,3 +131,77 @@ def test_chat_wraps_connection_error(monkeypatch):
 
     with pytest.raises(anthropic_client.AnthropicError, match="Could not reach"):
         anthropic_client.chat([{"role": "user", "content": "hi"}])
+
+
+def test_chat_wraps_rate_limit_error(monkeypatch):
+    import anthropic as anthropic_sdk
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    resp = httpx2.Response(429, request=req)
+    err = anthropic_sdk.RateLimitError("rate limited", response=resp, body=None)
+    monkeypatch.setattr(anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(err))
+
+    with pytest.raises(anthropic_client.AnthropicError, match="rate limit"):
+        anthropic_client.chat([{"role": "user", "content": "hi"}])
+
+
+def test_chat_wraps_api_status_error(monkeypatch):
+    import anthropic as anthropic_sdk
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    resp = httpx2.Response(500, request=req)
+    err = anthropic_sdk.APIStatusError("server error", response=resp, body=None)
+    monkeypatch.setattr(anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(err))
+
+    with pytest.raises(anthropic_client.AnthropicError, match="Claude API error"):
+        anthropic_client.chat([{"role": "user", "content": "hi"}])
+
+
+def test_chat_json_returns_parsed_dict(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    holder = {}
+    monkeypatch.setattr(
+        anthropic_client.anthropic,
+        "Anthropic",
+        _fake_anthropic_factory(_Response('{"score": 7, "notes": "solid"}'), holder),
+    )
+
+    result = anthropic_client.chat_json("system prompt", "user prompt", model="claude-opus-5-5")
+
+    assert result == {"score": 7, "notes": "solid"}
+    kwargs = holder["client"].beta.messages.last_kwargs
+    assert kwargs["system"] == "system prompt"
+    assert kwargs["messages"] == [{"role": "user", "content": "user prompt"}]
+
+
+def test_chat_json_strips_markdown_fence(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(
+        anthropic_client.anthropic,
+        "Anthropic",
+        _fake_anthropic_factory(_Response('```json\n{"score": 9}\n```')),
+    )
+
+    result = anthropic_client.chat_json("system", "user")
+
+    assert result == {"score": 9}
+
+
+def test_chat_json_raises_on_non_json_content(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(
+        anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(_Response("not json at all"))
+    )
+
+    with pytest.raises(anthropic_client.AnthropicError, match="non-JSON"):
+        anthropic_client.chat_json("system", "user")
+
+
+def test_chat_json_raises_on_non_dict_json(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(_Response("[1, 2, 3]")))
+
+    with pytest.raises(anthropic_client.AnthropicError, match="expected a JSON object"):
+        anthropic_client.chat_json("system", "user")

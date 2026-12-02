@@ -2,7 +2,7 @@ from datetime import date
 
 from streamlit.testing.v1 import AppTest
 
-from src import fit_analysis, job_extract, saved_view, storage
+from src import fit_analysis, job_extract, ollama_client, saved_view, storage
 
 
 def _render_saved():
@@ -15,7 +15,7 @@ def test_paste_popover_creates_saved_position(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description: {
+        lambda description, model=None, provider=None: {
             "company": "Acme",
             "title": "Backend Engineer",
             "location": "Remote",
@@ -52,7 +52,7 @@ def test_paste_popover_reports_a_missing_company_distinctly_from_already_tracked
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description: {"company": "", "title": "Backend Engineer", "location": "", "salary": ""},
+        lambda description, model=None, provider=None: {"company": "", "title": "Backend Engineer", "location": "", "salary": ""},
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -71,7 +71,7 @@ def test_paste_popover_skips_a_posting_already_in_saved_jobs_without_duplicating
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
+        lambda description, model=None, provider=None: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -89,7 +89,7 @@ def test_paste_popover_skips_a_posting_already_in_applied_positions_without_dupl
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
+        lambda description, model=None, provider=None: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -141,7 +141,7 @@ def test_paste_popover_clears_its_fields_after_a_successful_create(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description: {"company": "Acme", "title": "Backend", "location": "", "salary": ""},
+        lambda description, model=None, provider=None: {"company": "Acme", "title": "Backend", "location": "", "salary": ""},
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -175,7 +175,7 @@ def test_paste_popover_fetches_description_from_link_when_left_blank(monkeypatch
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description: {
+        lambda description, model=None, provider=None: {
             "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "100k"
         },
     )
@@ -203,7 +203,7 @@ def test_paste_popover_prefers_a_pasted_description_over_fetching(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description: {"company": "Acme", "title": "Backend", "location": "", "salary": ""},
+        lambda description, model=None, provider=None: {"company": "Acme", "title": "Backend", "location": "", "salary": ""},
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -230,7 +230,7 @@ def test_paste_popover_shows_error_when_the_link_cant_be_fetched_and_nothing_was
 def test_paste_popover_surfaces_ollama_error(monkeypatch):
     from src import ollama_client
 
-    def raising_extract(description):
+    def raising_extract(description, model=None, provider=None):
         raise ollama_client.OllamaError("Could not reach Ollama")
 
     monkeypatch.setattr(job_extract, "extract_fields", raising_extract)
@@ -243,6 +243,129 @@ def test_paste_popover_surfaces_ollama_error(monkeypatch):
     assert not at.exception
     assert storage.load_saved() == []
     assert any("Could not reach Ollama" in e.value for e in at.error)
+
+
+def test_llm_provider_picker_defaults_to_local_ollama():
+    at = AppTest.from_function(_render_saved).run()
+    assert not at.exception
+    assert at.selectbox(key="saved_llm_provider").value == "Local (Ollama)"
+
+
+def test_selecting_claude_routes_paste_popover_extraction_through_anthropic_client(monkeypatch):
+    # Same gap as matches_view.py's analogous test: proves the picker's
+    # choice actually reaches job_extract.extract_fields instead of a
+    # dropped `provider=` kwarg silently keeping everything on Ollama.
+    from src import anthropic_client
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    calls = []
+    monkeypatch.setattr(
+        job_extract, "extract_fields",
+        lambda description, model=None, provider=None: calls.append((model, provider)) or {
+            "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "100k",
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.selectbox(key="saved_llm_provider").select("Claude").run()
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("We are Acme, hiring a Backend Engineer.")
+    at = at.button(key="create_from_paste_btn").click().run()
+
+    assert not at.exception
+    assert calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
+def test_selecting_claude_routes_analyze_fit_row_through_anthropic_client(monkeypatch):
+    # Same gap as the paste-popover test above, but for the single-row
+    # "Analyze fit" button's own provider-forwarding call into
+    # fit_analysis.analyze() - a dropped `provider=` kwarg there would have
+    # passed every other test in this file, since they all use the
+    # default Ollama provider.
+    from src import anthropic_client
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    storage.save_resume("My resume")
+    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
+
+    calls = []
+    monkeypatch.setattr(
+        fit_analysis, "analyze",
+        lambda resume_text, job, model=None, provider=None: calls.append((model, provider)) or {
+            "fit_score": 9, "fit_notes": "Great fit.",
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.selectbox(key="saved_llm_provider").select("Claude").run()
+    at = at.button(key="analyze_fit_row_Acme_Backend_0").click().run()
+
+    assert not at.exception
+    assert calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
+def test_selecting_claude_routes_calculate_fit_for_all_through_anthropic_client(monkeypatch):
+    # Same gap again, for the "Calculate fit for all" bulk button's call
+    # into fit_analysis.analyze() via _run_bulk_fit_analysis() - a
+    # separate code path from both the paste-popover and single-row
+    # "Analyze fit" cases above, so neither proves this one is wired up.
+    from src import anthropic_client
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    storage.save_resume("My resume")
+    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
+
+    calls = []
+    monkeypatch.setattr(
+        fit_analysis, "analyze",
+        lambda resume_text, job, model=None, provider=None: calls.append((model, provider)) or {
+            "fit_score": 9, "fit_notes": "Great fit.",
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.selectbox(key="saved_llm_provider").select("Claude").run()
+    at = at.button(key="calc_fit_saved_btn").click().run()
+
+    assert not at.exception
+    assert calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
+def test_paste_popover_and_fit_analysis_use_different_ollama_tiers(monkeypatch):
+    # Claude/ChatGPT have no fast/quality split (both tiers are the same
+    # model), so the Claude-routing tests above can't tell a swapped
+    # fast_model/model apart. Ollama's two tiers genuinely differ
+    # (job_extract.DEFAULT_MODEL vs ollama_client.DEFAULT_MODEL) - this
+    # proves the paste-popover extraction (a "simple structured copying"
+    # task) uses the fast tier while fit scoring uses the quality tier,
+    # under the default provider every other test in this file already runs.
+    extract_calls = []
+    monkeypatch.setattr(
+        job_extract, "extract_fields",
+        lambda description, model=None, provider=None: extract_calls.append((model, provider)) or {
+            "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "100k",
+        },
+    )
+    fit_calls = []
+    storage.save_resume("My resume")
+    monkeypatch.setattr(
+        fit_analysis, "analyze",
+        lambda resume_text, job, model=None, provider=None: fit_calls.append((model, provider)) or {
+            "fit_score": 9, "fit_notes": "Great fit.",
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    assert at.selectbox(key="saved_llm_provider").value == "Local (Ollama)"
+    at.text_input(key="paste_description_link_0").set_value("https://acme.example/jobs/1")
+    at.text_area(key="paste_description_text_0").set_value("We are Acme, hiring a Backend Engineer.")
+    at = at.button(key="create_from_paste_btn").click().run()
+    assert not at.exception
+    assert extract_calls == [(job_extract.DEFAULT_MODEL, ollama_client)]
+
+    at = at.button(key="analyze_fit_row_https://acme.example/jobs/1").click().run()
+    assert not at.exception
+    assert fit_calls == [(ollama_client.DEFAULT_MODEL, ollama_client)]
 
 
 def test_mark_applied_button_opens_dialog_without_moving():
@@ -504,7 +627,7 @@ def test_calculate_fit_scores_every_saved_position_one_by_one(monkeypatch):
 
     scored = []
 
-    def fake_analyze(resume_text, job, model=None):
+    def fake_analyze(resume_text, job, model=None, provider=None):
         scored.append(job["company"])
         return {"fit_score": 8, "fit_notes": "Strong match."}
 
@@ -531,7 +654,7 @@ def test_calculate_fit_surfaces_ollama_error_without_blocking_the_rest(monkeypat
         ]
     )
 
-    def flaky_analyze(resume_text, job, model=None):
+    def flaky_analyze(resume_text, job, model=None, provider=None):
         if job["company"] == "Acme":
             raise ollama_client.OllamaError("Could not reach Ollama")
         return {"fit_score": 8, "fit_notes": "Strong match."}
@@ -572,7 +695,7 @@ def test_calculate_fit_skips_positions_that_already_have_a_score(monkeypatch):
 
     scored = []
 
-    def fake_analyze(resume_text, job, model=None):
+    def fake_analyze(resume_text, job, model=None, provider=None):
         scored.append(job["company"])
         return {"fit_score": 9, "fit_notes": "New."}
 
@@ -606,7 +729,7 @@ def test_calculate_fit_skips_closed_postings(monkeypatch):
 
     scored = []
 
-    def fake_analyze(resume_text, job, model=None):
+    def fake_analyze(resume_text, job, model=None, provider=None):
         scored.append(job["company"])
         return {"fit_score": 9, "fit_notes": "New."}
 
@@ -656,7 +779,7 @@ def test_calculate_fit_persists_each_position_before_scoring_the_next(monkeypatc
 
     seen_acme_score_before_globex = []
 
-    def fake_analyze(resume_text, job, model=None):
+    def fake_analyze(resume_text, job, model=None, provider=None):
         if job["company"] == "Globex":
             on_disk = next((r for r in storage.load_saved() if r["company"] == "Acme"), None)
             seen_acme_score_before_globex.append(on_disk.get("fit_score") if on_disk else None)
@@ -692,7 +815,7 @@ def test_calculate_fit_does_not_resurrect_a_position_removed_mid_batch(monkeypat
         ]
     )
 
-    def fake_analyze(resume_text, job, model=None):
+    def fake_analyze(resume_text, job, model=None, provider=None):
         if job["company"] == "Globex":
             # Simulate another session removing this exact position while
             # this (slow) analysis was in flight.
@@ -720,7 +843,7 @@ def test_analyze_fit_row_button_scores_a_single_position(monkeypatch):
     storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
 
     monkeypatch.setattr(
-        fit_analysis, "analyze", lambda resume_text, job, model=None: {"fit_score": 9, "fit_notes": "Great fit."}
+        fit_analysis, "analyze", lambda resume_text, job, model=None, provider=None: {"fit_score": 9, "fit_notes": "Great fit."}
     )
 
     at = AppTest.from_function(_render_saved).run()

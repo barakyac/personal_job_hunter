@@ -16,7 +16,7 @@ and the CLI script share one code path. Adding a brand-new candidate is
 src/job_ingestion_services/'s job, not this module's - add_candidates()
 below is a thin wrapper over JobIngestionService.ingest_matches() that
 also runs the post-add fit-scoring step (which belongs here, not in
-ingestion, since it calls Ollama). Posting identity/dedup (canonical_link,
+ingestion, since it calls an LLM provider). Posting identity/dedup (canonical_link,
 find_tracked, ...) and discovery-filter logic (extract_required_years,
 passes_experience_filter, passes_profile_filters) live in that package's
 JobIdentityMatcher/JobValidator now; the names below are thin
@@ -44,7 +44,7 @@ Jobs, so it has no reason to go through this module's wrapper.
 
 import datetime as dt
 
-from src import fit_analysis, gmail_client, job_extract, ollama_client, storage
+from src import fit_analysis, gmail_client, job_extract, llm_errors, ollama_client, storage
 from src.job_ingestion_services import JobIngestionService
 
 _ingestion_service = JobIngestionService()
@@ -94,21 +94,29 @@ passes_experience_filter = _validator.passes_experience_filter
 passes_profile_filters = _validator.passes_profile_filters
 
 
-def add_candidates(candidates: list[dict], source: str, profile: dict | None = None) -> dict:
+def add_candidates(
+    candidates: list[dict],
+    source: str,
+    profile: dict | None = None,
+    model: str = ollama_client.DEFAULT_MODEL,
+    provider=ollama_client,
+) -> dict:
     """Append new candidates to matched_jobs.json via JobIngestionService.
     ingest_matches(), then immediately fit-score whichever of them don't
     already carry a score, so a match never sits unscored just because no
     one has clicked "Score fit" yet. Returns counts: {"added": n,
     "already_tracked": n, "filtered": n, "invalid": n,
     "experience_filtered": n, "experience_unknown": n, "score_errors":
-    [...]}."""
+    [...]}. `provider` is the chat client module to use for that auto-score
+    pass (see src/llm_providers.py) - defaults to ollama_client so every
+    existing caller keeps working unchanged."""
     counts = _ingestion_service.ingest_matches(candidates, source, profile)
     added_records = counts.pop("added_records")
     counts["score_errors"] = []
     if counts["added"]:
         unscored = [r for r in added_records if r.get("fit_score") in (None, "")]
         if unscored:
-            counts["score_errors"], _ = score_matches(unscored)
+            counts["score_errors"], _ = score_matches(unscored, model=model, provider=provider)
     return counts
 
 
@@ -330,7 +338,10 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
 
 
 def score_matches(
-    records_to_score: list[dict], on_progress=None, model: str = ollama_client.DEFAULT_MODEL
+    records_to_score: list[dict],
+    on_progress=None,
+    model: str = ollama_client.DEFAULT_MODEL,
+    provider=ollama_client,
 ) -> tuple[list[str], int]:
     """Fit-score each given match against the resume with the same prompt
     Saved Jobs uses, saving after each one so a failure mid-batch keeps
@@ -338,7 +349,9 @@ def score_matches(
     the count is tracked separately from len(records_to_score) - len(errors)
     because the no-resume case returns a single error for the whole batch
     without attempting any record, so that arithmetic would otherwise count
-    every unattempted record as scored."""
+    every unattempted record as scored. `provider` is the chat client module
+    to use (see src/llm_providers.py) - defaults to ollama_client so every
+    existing caller keeps working unchanged."""
     resume_text = storage.load_resume()
     if not resume_text.strip():
         return ["Add your resume on the Profile page first - fit is scored against it."], 0
@@ -348,8 +361,8 @@ def score_matches(
         if on_progress:
             on_progress(n, len(records_to_score), target)
         try:
-            result = fit_analysis.analyze(resume_text, target, model=model)
-        except ollama_client.OllamaError as exc:
+            result = fit_analysis.analyze(resume_text, target, model=model, provider=provider)
+        except llm_errors.LLMError as exc:
             errors.append(f"{target.get('company', '?')}: {exc}")
             continue
         records = storage.load_matched()
@@ -369,7 +382,12 @@ def score_matches(
 
 
 def gmail_alert_candidates(
-    service=None, newer_than_days: int = 14, max_results: int = 20, on_progress=None
+    service=None,
+    newer_than_days: int = 14,
+    max_results: int = 20,
+    on_progress=None,
+    model: str = job_extract.DEFAULT_MODEL,
+    provider=ollama_client,
 ) -> tuple[list[dict], list[str]]:
     """Turn recent LinkedIn/Glassdoor job-alert emails into candidates.
     Reuses Mail Inbox's own pieces: the same alert query, the same
@@ -385,7 +403,9 @@ def gmail_alert_candidates(
     company by subject here, instead, silently hid a second, genuinely new
     and untracked role at a company already tracked for a different one -
     the alert for it was never even fetched to get the chance to be
-    compared posting-by-posting."""
+    compared posting-by-posting. `provider` is the chat client module to use
+    for field extraction (see src/llm_providers.py) - defaults to
+    ollama_client so every existing caller keeps working unchanged."""
     service = service or gmail_client.get_service()
     query = gmail_client.build_new_opportunities_query(newer_than_days=newer_than_days)
     messages = gmail_client.search_messages(query, service=service, max_results=max_results)
@@ -394,8 +414,8 @@ def gmail_alert_candidates(
         if on_progress:
             on_progress(n, len(messages), msg)
         try:
-            fields = job_extract.extract_opportunity_fields(msg["subject"], msg["snippet"])
-        except ollama_client.OllamaError as exc:
+            fields = job_extract.extract_opportunity_fields(msg["subject"], msg["snippet"], model=model, provider=provider)
+        except llm_errors.LLMError as exc:
             errors.append(f"{msg['subject']}: {exc}")
             continue
         try:

@@ -2,7 +2,7 @@ import datetime as dt
 
 import streamlit as st
 
-from src import fit_analysis, gmail_client, job_extract, mail_analysis, ollama_client, storage
+from src import fit_analysis, gmail_client, job_extract, llm_errors, llm_providers, mail_analysis, storage
 from src.applications_view import _already_tracked_warning
 from src.job_ingestion_services import JobIngestionService
 
@@ -16,6 +16,7 @@ ANALYSIS_KEY = "gmail_mail_analysis"
 OPPORTUNITY_ACTIONS_KEY = "gmail_opportunity_actions"
 OPPORTUNITY_UNVERIFIED_KEY = "gmail_opportunity_unverified"
 OPPORTUNITY_TRACKED_IN_KEY = "gmail_opportunity_tracked_in"
+OPPORTUNITY_REFINE_ERROR_KEY = "gmail_opportunity_refine_error"
 UNLISTED_KEY = "gmail_unlisted_applications"
 UNLISTED_ACTIONS_KEY = "gmail_unlisted_actions"
 UNLISTED_ERRORS_KEY = "gmail_unlisted_errors"
@@ -281,23 +282,23 @@ def _scan_opportunities() -> None:
             st.session_state[OPPORTUNITIES_KEY] = None
 
 
-def _scan_unlisted_applications() -> None:
+def _scan_unlisted_applications(provider: dict) -> None:
     """Find application-confirmation (and referral) mail for a job this app
     doesn't already track as applied, then classify each match one at a
-    time with Ollama - the keyword-based Gmail query is just a first pass,
-    so a message only counts if the model can actually pull a company name
-    out of it. Unlike _scan_applications/_scan_opportunities (cheap
-    metadata-only reads), this one calls Ollama per match - still auto-run
-    once per session (see render()), since the match count per scan is
-    small (max 15, gated by the keyword query).
+    time with the chosen provider - the keyword-based Gmail query is just a
+    first pass, so a message only counts if the model can actually pull a
+    company name out of it. Unlike _scan_applications/_scan_opportunities
+    (cheap metadata-only reads), this one calls the model per match - still
+    auto-run once per session (see render()), since the match count per
+    scan is small (max 15, gated by the keyword query).
 
     The Gmail query itself doesn't exclude already-tracked companies (see
     gmail_client.build_unlisted_applications_query) - company+title
     matching against what's already tracked only happens below, once
     extraction knows the title too.
 
-    A classification failure for one message (Ollama down, timed out) is
-    reported via UNLISTED_ERRORS_KEY, not folded into the same empty
+    A classification failure for one message (the provider down, timed
+    out) is reported via UNLISTED_ERRORS_KEY, not folded into the same empty
     "company" a genuine non-match produces - the two used to be
     indistinguishable, which made a failed scan look identical to
     "nothing found here" with no indication anything went wrong. Every
@@ -336,11 +337,13 @@ def _scan_unlisted_applications() -> None:
         for n, msg in enumerate(messages):
             status_box.text(f"Classifying: {msg['subject']}...")
             try:
-                fields = job_extract.extract_fields(f"{msg['subject']}\n{msg['snippet']}")
-            except ollama_client.OllamaError as exc:
-                # A real classification failure (Ollama down, timed out) is
-                # not the same as the model correctly finding no company in
-                # this message - both used to collapse into the same empty
+                fields = job_extract.extract_fields(
+                    f"{msg['subject']}\n{msg['snippet']}", model=provider["fast_model"], provider=provider["module"]
+                )
+            except llm_errors.LLMError as exc:
+                # A real classification failure (the provider down, timed
+                # out) is not the same as the model correctly finding no
+                # company in this message - both used to collapse into the same empty
                 # "company" and vanish from the results with no trace, which
                 # made a failed scan look identical to "nothing found" (the
                 # same silent-miscount shape this project has already fixed
@@ -360,10 +363,10 @@ def _scan_unlisted_applications() -> None:
     st.session_state[LAST_SYNC_KEY] = _now_label()
 
 
-def _analyze_company(company: str, messages: list[dict]) -> None:
-    """Ask Ollama whether this company's emails show a status change, and
-    stash the suggestion in session state - nothing is written to storage
-    until the user approves it in _render_analysis."""
+def _analyze_company(company: str, messages: list[dict], provider: dict) -> None:
+    """Ask the chosen provider whether this company's emails show a status
+    change, and stash the suggestion in session state - nothing is written
+    to storage until the user approves it in _render_analysis."""
     applied = storage.load_applied()
     index = storage.find_record_index(applied, company)
     if index is None:
@@ -377,10 +380,13 @@ def _analyze_company(company: str, messages: list[dict]) -> None:
 
     current_status = applied[index].get("status") or "Applied"
     applied_on = applied[index].get("date_applied") or ""
-    with st.spinner(f"Asking Ollama about {company}..."):
+    with st.spinner(f"Asking {provider['fast_label']} about {company}..."):
         try:
-            suggestion = mail_analysis.analyze_company_mail(company, current_status, messages, applied_on=applied_on)
-        except ollama_client.OllamaError as exc:
+            suggestion = mail_analysis.analyze_company_mail(
+                company, current_status, messages, applied_on=applied_on,
+                model=provider["fast_model"], provider=provider["module"],
+            )
+        except llm_errors.LLMError as exc:
             suggestion = {"action": "none", "error": str(exc), "blocking": False}
     suggestion["current_status"] = current_status
     st.session_state.setdefault(ANALYSIS_KEY, {})[company] = suggestion
@@ -436,11 +442,11 @@ def _render_manual_status_control(company: str) -> None:
             st.rerun()
 
 
-def _analyze_all_companies(companies: list[str], results: dict) -> None:
+def _analyze_all_companies(companies: list[str], results: dict, provider: dict) -> None:
     """Run _analyze_company for each given company (already filtered to
-    ones worth asking Ollama about), so the user can review every
-    suggestion in one place instead of opening each company's expander and
-    clicking "Analyze" one at a time."""
+    ones worth asking the chosen provider about), so the user can review
+    every suggestion in one place instead of opening each company's
+    expander and clicking "Analyze" one at a time."""
     analyzable = [(c, results[c]) for c in companies if isinstance(results.get(c), list) and results.get(c)]
     if not analyzable:
         return
@@ -448,7 +454,7 @@ def _analyze_all_companies(companies: list[str], results: dict) -> None:
     status_box = st.empty()
     for n, (company, messages) in enumerate(analyzable):
         status_box.text(f"Analyzing {company}...")
-        _analyze_company(company, messages)
+        _analyze_company(company, messages, provider)
         progress.progress((n + 1) / len(analyzable))
     progress.empty()
     status_box.empty()
@@ -602,18 +608,23 @@ def _fetch_description(link: str) -> str:
         return ""
 
 
-def _refine_fields_from_description(fields: dict, description: str) -> dict:
+def _refine_fields_from_description(fields: dict, description: str, provider: dict) -> tuple[dict, str | None]:
     """Best-effort re-extraction of company/title/location/salary from the
     one job's own posting text (fetched via its already-disambiguated
     link), which is more trustworthy than the subject+snippet guess
     extract_opportunity_fields() has to make: a digest email's body mixes
     several job cards, but the posting page it links to is about just this
-    one. Falls back to the original field whenever the posting page
-    doesn't state a value, or the extraction itself fails."""
+    one. Falls back to the original fields whenever the posting page
+    doesn't state a value, or the extraction itself fails - but a failure
+    is still reported back to the caller (as the second tuple element,
+    None on success) rather than silently discarded, so a real provider
+    failure here doesn't look identical to "the posting just didn't state
+    a value", the same collapsed-outcome problem _scan_unlisted_applications
+    had to fix for its own classification failures."""
     try:
-        refined = job_extract.extract_fields(description)
-    except Exception:
-        return fields
+        refined = job_extract.extract_fields(description, model=provider["fast_model"], provider=provider["module"])
+    except llm_errors.LLMError as exc:
+        return fields, str(exc)
     merged = {
         "company": refined["company"] or fields["company"],
         "title": refined["title"] or fields["title"],
@@ -624,10 +635,10 @@ def _refine_fields_from_description(fields: dict, description: str) -> dict:
     # source's own "unverified" list - a value kept from the subject/snippet
     # guess still needs checking against this better, fuller source.
     merged["unverified"] = job_extract.unverified_fields(merged, description)
-    return merged
+    return merged, None
 
 
-def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
+def _add_opportunity_as_saved(msg: dict, provider: dict) -> tuple[str, bool]:
     """Pull company/title/location/salary out of a job-alert email and add
     it as a new Saved Position, via job_extract.extract_opportunity_fields()
     (not extract_fields() - a job-alert's subject+snippet isn't a pasted job
@@ -644,10 +655,14 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     known, its posting text is fetched for the description field and,
     unlike the digest email body, is about this one job only - so it's
     used to refine the subject/snippet-based fields too (see
-    _refine_fields_from_description). Raises ollama_client.OllamaError on
-    failure to extract fields; writes nothing to storage or session state
-    in that case. Does not rerun - callers (single or bulk) decide when to
-    do that.
+    _refine_fields_from_description) - a failure there does not raise (the
+    record is still added with the subject/snippet-based fields); it's
+    recorded under OPPORTUNITY_REFINE_ERROR_KEY instead, so the caller can
+    tell "refinement found nothing new" apart from "refinement failed"
+    rather than the two looking identical. Raises llm_errors.LLMError on
+    failure to extract fields from the subject/snippet itself; writes
+    nothing to storage or session state in that case. Does not rerun -
+    callers (single or bulk) decide when to do that.
 
     Returns (company, was_added) - was_added is False, and nothing is
     written, in two distinct cases: this exact posting is already tracked
@@ -665,7 +680,9 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     Callers tell the two apart via the session-state action this
     method records ("skipped" vs "invalid"), not via `company`, which is
     returned either way."""
-    fields = job_extract.extract_opportunity_fields(msg["subject"], msg["snippet"])
+    fields = job_extract.extract_opportunity_fields(
+        msg["subject"], msg["snippet"], model=provider["fast_model"], provider=provider["module"]
+    )
     company = fields["company"]
 
     try:
@@ -677,8 +694,9 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
         link = ""
 
     description = _fetch_description(link)
+    refine_error = None
     if description:
-        fields = _refine_fields_from_description(fields, description)
+        fields, refine_error = _refine_fields_from_description(fields, description, provider)
 
     candidate = {
         "company": fields["company"],
@@ -705,10 +723,12 @@ def _add_opportunity_as_saved(msg: dict) -> tuple[str, bool]:
     st.session_state.setdefault(OPPORTUNITY_ACTIONS_KEY, {})[msg["id"]] = "added"
     if fields.get("unverified"):
         st.session_state.setdefault(OPPORTUNITY_UNVERIFIED_KEY, {})[msg["id"]] = fields["unverified"]
+    if refine_error:
+        st.session_state.setdefault(OPPORTUNITY_REFINE_ERROR_KEY, {})[msg["id"]] = refine_error
     return fields["company"], True
 
 
-def _add_all_opportunities(opportunities: list[dict]) -> None:
+def _add_all_opportunities(opportunities: list[dict], provider: dict) -> None:
     """Add every not-yet-handled job-alert email as a Saved Position in one
     pass, so the user doesn't have to click "Add to Saved Positions" on
     each one individually."""
@@ -729,11 +749,16 @@ def _add_all_opportunities(opportunities: list[dict]) -> None:
     for n, msg in enumerate(pending):
         status_box.text(f"Adding {msg['subject']}...")
         try:
-            _, added = _add_opportunity_as_saved(msg)
-        except ollama_client.OllamaError as exc:
+            _, added = _add_opportunity_as_saved(msg, provider)
+        except llm_errors.LLMError as exc:
             errors.append(f"{msg['subject']}: {exc}")
         else:
             if added:
+                # A refine-step failure (if any) was already recorded under
+                # OPPORTUNITY_REFINE_ERROR_KEY by _add_opportunity_as_saved -
+                # _render_opportunity reads it back from session state (which
+                # survives the st.rerun() below, unlike a message drawn here)
+                # to caption this specific position once the list redraws.
                 added_count += 1
             elif st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"]) == "invalid":
                 invalid_count += 1
@@ -756,16 +781,27 @@ def _add_all_opportunities(opportunities: list[dict]) -> None:
     st.rerun()
 
 
-def _render_opportunity(msg: dict) -> None:
+def _render_opportunity(msg: dict, provider: dict) -> None:
     _render_message(msg)
     action = st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"])
     if action == "added":
         unverified = st.session_state.get(OPPORTUNITY_UNVERIFIED_KEY, {}).get(msg["id"])
-        if unverified:
-            st.caption(
-                f"Added to Saved Positions - couldn't verify {', '.join(unverified)} against "
-                "the source text; worth a second look."
+        refine_error = st.session_state.get(OPPORTUNITY_REFINE_ERROR_KEY, {}).get(msg["id"])
+        # unverified and refine_error are independent outcomes (unverified
+        # fields can come from the posting page too, after a successful
+        # refine) and must both surface when both are set - an elif here
+        # would silently drop the refine failure behind the unverified
+        # caption, the exact collapsed-outcome bug this was meant to fix.
+        parts = []
+        if refine_error:
+            parts.append(
+                "with the email's own fields only - couldn't refine from the posting page "
+                f"({refine_error})"
             )
+        if unverified:
+            parts.append(f"couldn't verify {', '.join(unverified)} against the source text; worth a second look")
+        if parts:
+            st.caption("Added to Saved Positions " + "; ".join(parts) + ".")
         else:
             st.caption("Added to Saved Positions.")
         return
@@ -783,11 +819,11 @@ def _render_opportunity(msg: dict) -> None:
     st.caption("Not yet tracked - add it as a new saved position, or dismiss it.")
     add_col, dismiss_col = st.columns(2)
     with add_col:
-        if st.button(f"Add to Saved Positions (Ollama {job_extract.DEFAULT_MODEL})", key=f"add_opportunity_{msg['id']}"):
+        if st.button(f"Add to Saved Positions ({provider['fast_label']})", key=f"add_opportunity_{msg['id']}"):
             try:
-                with st.spinner(f"Extracting fields with Ollama {job_extract.DEFAULT_MODEL}..."):
-                    company, added = _add_opportunity_as_saved(msg)
-            except ollama_client.OllamaError as exc:
+                with st.spinner(f"Extracting fields with {provider['fast_label']}..."):
+                    company, added = _add_opportunity_as_saved(msg, provider)
+            except llm_errors.LLMError as exc:
                 st.error(str(exc))
             else:
                 # The session-state action set inside _add_opportunity_as_
@@ -945,6 +981,7 @@ def render() -> None:
         return
 
     _render_status_bar()
+    provider = llm_providers.render_picker(key="mail_llm_provider")
 
     applied = storage.load_applied()
     companies = sorted(
@@ -959,7 +996,7 @@ def render() -> None:
     if OPPORTUNITIES_KEY not in st.session_state:
         _scan_opportunities()
     if UNLISTED_KEY not in st.session_state:
-        _scan_unlisted_applications()
+        _scan_unlisted_applications(provider)
 
     col1, col2, col3 = st.columns(3)
     with col1:
@@ -970,9 +1007,9 @@ def render() -> None:
             _scan_opportunities()
     with col3:
         if st.button(
-            f"Rescan untracked applications (Ollama {job_extract.DEFAULT_MODEL})", key="scan_unlisted_btn"
+            f"Rescan untracked applications ({provider['fast_label']})", key="scan_unlisted_btn"
         ):
-            _scan_unlisted_applications()
+            _scan_unlisted_applications(provider)
 
     # Rendered after any scan above has had a chance to run this pass, so a
     # fresh sync shows up immediately instead of a run behind.
@@ -1023,7 +1060,7 @@ def render() -> None:
     elif results:
         # A company already at a final outcome (Offer/Rejected/Withdrawn)
         # has nowhere left to move to, so "Analyze all" skips it rather
-        # than spend an Ollama call re-checking mail for a status change
+        # than spend a model call re-checking mail for a status change
         # that can't happen. Only applies when the company resolves to a
         # single record - an ambiguous one (multiple records, see
         # _analyze_company) is left in, since its outcome isn't settled
@@ -1047,9 +1084,9 @@ def render() -> None:
         st.subheader(f"Application updates ({companies_with_mail})")
 
         if analyzable_companies and st.button(
-            f"Analyze all applications (Ollama {mail_analysis.DEFAULT_MODEL})", key="analyze_all_mail_btn"
+            f"Analyze all applications ({provider['fast_label']})", key="analyze_all_mail_btn"
         ):
-            _analyze_all_companies(analyzable_companies, results)
+            _analyze_all_companies(analyzable_companies, results, provider)
 
         _render_pending_suggestions()
 
@@ -1064,10 +1101,10 @@ def render() -> None:
                     for msg in company_result:
                         _render_message(msg)
                     if st.button(
-                        f"Analyze (Ollama {mail_analysis.DEFAULT_MODEL})",
+                        f"Analyze ({provider['fast_label']})",
                         key=f"analyze_mail_{company}",
                     ):
-                        _analyze_company(company, company_result)
+                        _analyze_company(company, company_result, provider)
                     _render_analysis(company)
                 st.divider()
                 _render_manual_status_control(company)
@@ -1085,8 +1122,8 @@ def render() -> None:
                 not in ("added", "dismissed", "skipped", "invalid")
             ]
             if pending_opportunities and st.button(
-                f"Save all as Saved Positions (Ollama {job_extract.DEFAULT_MODEL})", key="add_all_opportunities_btn"
+                f"Save all as Saved Positions ({provider['fast_label']})", key="add_all_opportunities_btn"
             ):
-                _add_all_opportunities(pending_opportunities)
+                _add_all_opportunities(pending_opportunities, provider)
             for msg in opportunities:
-                _render_opportunity(msg)
+                _render_opportunity(msg, provider)

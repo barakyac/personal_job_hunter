@@ -110,3 +110,70 @@ def test_chat_wraps_connection_error(monkeypatch):
 
     with pytest.raises(openai_client.OpenAIError, match="Could not reach"):
         openai_client.chat([{"role": "user", "content": "hi"}])
+
+
+def test_chat_wraps_rate_limit_error(monkeypatch):
+    import openai as openai_sdk
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    req = httpx2.Request("POST", "https://api.openai.com/v1/chat/completions")
+    resp = httpx2.Response(429, request=req)
+    err = openai_sdk.RateLimitError("rate limited", response=resp, body=None)
+    monkeypatch.setattr(openai_client.openai, "OpenAI", _fake_openai_factory(err))
+
+    with pytest.raises(openai_client.OpenAIError, match="rate limit"):
+        openai_client.chat([{"role": "user", "content": "hi"}])
+
+
+def test_chat_wraps_api_status_error(monkeypatch):
+    import openai as openai_sdk
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    req = httpx2.Request("POST", "https://api.openai.com/v1/chat/completions")
+    resp = httpx2.Response(500, request=req)
+    err = openai_sdk.APIStatusError("server error", response=resp, body=None)
+    monkeypatch.setattr(openai_client.openai, "OpenAI", _fake_openai_factory(err))
+
+    with pytest.raises(openai_client.OpenAIError, match="ChatGPT API error"):
+        openai_client.chat([{"role": "user", "content": "hi"}])
+
+
+def test_chat_json_returns_parsed_dict_and_requests_json_mode(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    holder = {}
+    monkeypatch.setattr(
+        openai_client.openai, "OpenAI", _fake_openai_factory(_Response('{"score": 7, "notes": "solid"}'), holder)
+    )
+
+    result = openai_client.chat_json("system prompt", "user prompt", model="gpt-4o")
+
+    assert result == {"score": 7, "notes": "solid"}
+    kwargs = holder["client"].chat.completions.last_kwargs
+    assert kwargs["messages"] == [
+        {"role": "system", "content": "system prompt"},
+        {"role": "user", "content": "user prompt"},
+    ]
+    assert kwargs["response_format"] == {"type": "json_object"}
+
+
+def test_chat_json_raises_on_non_json_content(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(openai_client.openai, "OpenAI", _fake_openai_factory(_Response("not json at all")))
+
+    with pytest.raises(openai_client.OpenAIError, match="non-JSON"):
+        openai_client.chat_json("system", "user")
+
+
+def test_chat_json_raises_on_non_dict_json(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(openai_client.openai, "OpenAI", _fake_openai_factory(_Response("[1, 2, 3]")))
+
+    with pytest.raises(openai_client.OpenAIError, match="expected a JSON object"):
+        openai_client.chat_json("system", "user")
+
+
+def test_chat_json_raises_when_api_key_missing(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    with pytest.raises(openai_client.OpenAIError, match="OPENAI_API_KEY"):
+        openai_client.chat_json("system", "user")

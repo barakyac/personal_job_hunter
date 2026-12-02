@@ -132,6 +132,41 @@ def test_remove_personal_file_deletes_it_and_rebuilds_context():
     assert "Dear hiring manager" not in storage.load_personal_context()
 
 
+def test_llm_provider_picker_defaults_to_local_ollama():
+    at = AppTest.from_function(_render_resume).run()
+    assert not at.exception
+    assert at.selectbox(key="profile_llm_provider").value == "Local (Ollama)"
+
+
+def test_selecting_claude_routes_analyze_saved_jobs_through_anthropic_client(monkeypatch):
+    # Same gap as matches_view.py/saved_view.py/mail_view.py's analogous
+    # tests: proves the picker's choice actually reaches
+    # fit_analysis.analyze_many instead of a dropped `provider=` kwarg
+    # silently keeping everything on Ollama.
+    from src import anthropic_client, fit_analysis
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    storage.save_saved([{"company": "Acme", "title": "Backend", "description": "Backend role."}])
+
+    calls = []
+    monkeypatch.setattr(
+        fit_analysis, "analyze_many",
+        lambda resume_text, records, targets, on_progress=None, model=None, provider=None: (
+            calls.append((model, provider)), records[0].__setitem__("fit_score", 8), []
+        )[-1],
+    )
+
+    at = AppTest.from_function(_render_resume).run()
+    at.text_area(key="resume_text_area").set_value("Some resume.").run()
+    at.selectbox(key="profile_llm_provider").select("Claude").run()
+
+    analyze_button = next(b for b in at.button if b.label.startswith("Analyze all saved jobs"))
+    at = analyze_button.click().run()
+
+    assert not at.exception
+    assert calls == [(anthropic_client.DEFAULT_MODEL, anthropic_client)]
+
+
 def test_analyze_saved_jobs_requires_a_resume_first():
     at = AppTest.from_function(_render_resume).run()
 
@@ -161,7 +196,7 @@ def test_analyze_saved_jobs_scores_records_with_ollama(monkeypatch):
     monkeypatch.setattr(
         fit_analysis,
         "analyze_many",
-        lambda resume_text, records, targets, on_progress=None: (
+        lambda resume_text, records, targets, on_progress=None, model=None, provider=None: (
             records[0].__setitem__("fit_score", 8),
             records[0].__setitem__("fit_notes", "Strong match."),
             [],

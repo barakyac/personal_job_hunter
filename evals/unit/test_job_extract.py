@@ -52,6 +52,22 @@ def test_extract_fields_treats_null_values_as_empty_string(monkeypatch):
     assert fields["salary"] == ""
 
 
+def test_extract_fields_coerces_a_non_string_value_instead_of_crashing(monkeypatch):
+    # Ollama's schema-enforced JSON mode always returns strings, but
+    # Claude/ChatGPT have no such guarantee - a bare number for salary
+    # (e.g. 120000) used to reach unverified_fields's .lower() call and
+    # raise AttributeError instead of just being treated as a value worth
+    # flagging as unverified.
+    def fake_chat_json(system, user, model=job_extract.DEFAULT_MODEL):
+        return {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": 120000}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+
+    fields = job_extract.extract_fields("Acme is hiring a Backend Engineer in Remote.")
+
+    assert fields["salary"] == "120000"
+
+
 def test_extract_fields_uses_its_own_default_model(monkeypatch):
     seen_models = []
 
@@ -225,3 +241,20 @@ def test_extract_opportunity_fields_flags_unverified_value_from_llm_path(monkeyp
 
     # "Jupiter" is nowhere in the subject or snippet - the model invented it.
     assert fields["unverified"] == ["location"]
+
+
+def test_extract_fields_routes_to_the_given_provider_instead_of_ollama(monkeypatch):
+    from src import openai_client
+
+    def fail_if_called(*a, **k):
+        raise AssertionError("ollama_client.chat_json should not be called when provider=openai_client")
+
+    def fake_openai_chat_json(system, user, model=openai_client.DEFAULT_MODEL, timeout=300):
+        return {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fail_if_called)
+    monkeypatch.setattr(openai_client, "chat_json", fake_openai_chat_json)
+
+    fields = job_extract.extract_fields("Acme is hiring a Backend Engineer in Remote.", provider=openai_client)
+
+    assert fields["company"] == "Acme"
