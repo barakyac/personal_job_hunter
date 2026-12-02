@@ -13,6 +13,26 @@ filters and fit scoring.
 
 ## Steps
 
+**Reading listing pages efficiently.** LinkedIn's notifications,
+recommended-jobs and search-results pages, Google's results page, and a
+company's own careers/ATS board (steps 3-7) all carry a lot of surrounding
+chrome - global nav, sidebars, "People you may know", ads, unrelated search
+panels - around the actual job list, and `get_page_text` reads all of it.
+Before reaching for `get_page_text` on one of these, try `find` with a
+query like "job listings", "notifications list" or "search results" to get
+the results container's `ref_id`, then `read_page` scoped to that `ref_id`
+- it's usually far smaller than the whole page. This must never cost you
+coverage: if `find`
+can't isolate a single container, if the scoped read's result count looks
+short against what the page visibly shows, or if there's pagination, a
+"Load more" button, or content that only appears after scrolling, fall
+back to a full-page `get_page_text` (and scroll/paginate through it) until
+you've actually seen every result - a narrower read is only worth it when
+it's provably complete, never at the cost of missing postings. An
+individual posting's own page (step 8) is different - it's close to a
+single article, there's no narrower container to help, and `get_page_text`
+is fine there as is.
+
 1. **Know the profile.** Read `data/match_profile.json` (target titles,
    location, keywords, exclude keywords, target companies with any
    already-recorded careers-page URL in `company_careers_urls`, and
@@ -29,15 +49,29 @@ filters and fit scoring.
    user's own experience, and never a reason to change how honestly fit
    scoring (step 10's auto-score pass) reports a real gap between the
    resume and a posting.
-2. **Know what's already tracked.** Run `python scripts/list_tracked.py`
-   once and keep the list in mind while browsing. A listing's visible link
-   matching one of these exactly means don't bother opening it - it's
-   already here. A company+title match with no link to compare, or a
-   different link, is only a *possible* duplicate (the same company can
-   have more than one open role with the same title) - still worth opening
-   to check, not worth skipping outright. Either way, `add_match.py` runs
-   the real, final dedup check when you write the file in step 10 - this is
-   just to avoid spending a browsing turn opening postings you already have.
+2. **Know what's already tracked, once.** Run `python scripts/list_tracked.py`
+   once at the start and reuse that one list for the whole run - it covers
+   Matching Jobs, Saved Jobs and Applied Positions alike, so a job already
+   saved is just as much a skip as one already in Matching Jobs. As you
+   work through steps 3-7, build one running list of every candidate you
+   see (company, title, canonical link, source) *before* opening anything.
+   Compare by job ID/canonical link, not raw URL strings: a LinkedIn
+   posting's real identity is the job ID (the number in `/jobs/view/<id>/`
+   or a `currentJobId=` param), which survives tracking parameters and
+   whichever URL shape a given source wraps it in. A candidate whose job
+   ID (or, off LinkedIn, whose URL with tracking params stripped) matches
+   the tracked list, or matches something already in your own running list
+   from earlier in this run (the same job can surface twice - once from a
+   notification, once from search), is a confirmed duplicate: don't open
+   it, don't read its description, don't spend tokens analyzing or
+   summarizing it, just note it and move on. A company+title match with no
+   link to compare, or a genuinely different link, is only a *possible*
+   duplicate (the same company can have more than one open role with the
+   same title) - inspect those by opening them, don't skip them outright.
+   Either way, `add_match.py` runs the real, final dedup check when you
+   write the file in step 10 - this running list is just to avoid spending
+   a browsing turn opening postings you already have, or already opened
+   earlier in this same run.
 3. **LinkedIn notifications.** Open `https://www.linkedin.com/notifications/` and
    read it with `get_page_text`. LinkedIn drops job-recommendation
    notifications here ("X and 5 other recommendations for you", "See 10 jobs
@@ -51,13 +85,14 @@ filters and fit scoring.
    list with `get_page_text`. If LinkedIn says it doesn't have enough
    information to recommend jobs, tell the user. Filling in the profile
    headline and skills fixes that. Then go on to step 5.
-5. **LinkedIn search.** For each target title, open
+5. **LinkedIn search.** For every target title, open
    `https://www.linkedin.com/jobs/search/?keywords=<title>&location=<location>&f_TPR=r604800`
-   (posted in the last week) and read the results.
-6. **Google.** For each target title, search Google for
+   (posted in the last week) and read the results - add each one to the
+   running list from step 2 rather than opening it immediately.
+6. **Google.** For every target title, search Google for
    `<title> jobs <location>` and read the Google Jobs panel and the top
-   careers-page or ATS results (greenhouse.io, lever.co, comeet,
-   ashbyhq, workday). Skip aggregator spam.
+   careers-page or ATS results (greenhouse.io, lever.co, comeet, ashbyhq,
+   workday). Skip aggregator spam.
 7. **Target companies.** For each company in the profile's `companies`
    list:
    - If `company_careers_urls` already has a URL for it, open that URL
@@ -84,18 +119,25 @@ filters and fit scoring.
      search for, or report on, two or more companies together as one claim
      ("X and Y turned up nothing") - each company gets its own search (or
      its own `company_careers_urls` visit) before you say anything about
-     it. If you're running low on turns, stop and tell the user which
-     companies you did not get to yet, rather than presenting the whole
-     list as checked.
-8. **Open each promising posting** (click the card, or open its
-   `/jobs/view/<id>/` link) - unless step 2 already told you its link is an
-   exact match for something tracked, in which case skip it without
-   opening. Copy its full "About the job" text verbatim - every match you
-   add must carry a real description, never a blank one. Fit scoring needs
-   it, and so does the "Job description" expander on the Matching Jobs page
-   - a match with no description shows no expander at all, so the user
-   can't read it there. While you're on the page, check whether it's still
-   open: LinkedIn shows "No longer accepting applications" in place of the
+     it. Cover every company in the list this run - don't stop early to
+     save tokens. If something genuinely external stops you first (you run
+     out of turns), tell the user exactly which companies you did not get
+     to, rather than presenting the whole list as checked.
+8. **Open each remaining candidate once** (click the card, or open its
+   `/jobs/view/<id>/` link) - skip without opening anything your running
+   list (step 2) already flagged as a confirmed duplicate, by job
+   ID/canonical link, against either the tracked list or a candidate you
+   already collected earlier in this same run. Copy its full "About the
+   job" text verbatim - every match you add must carry a real description,
+   never a blank one. Fit scoring needs it, and so does the "Job
+   description" expander on the Matching Jobs page - a match with no
+   description shows no expander at all, so the user can't read it there.
+   You only need to read a posting once: the description you copy here is
+   the same text step 9 writes to the JSON file, and step 10's
+   `add_match.py` reuses it for keyword/experience filtering and fit
+   scoring - never reopen a posting later in the run to re-read or
+   re-verify what you already copied. While you're on the page, check
+   whether it's still open: LinkedIn shows "No longer accepting applications" in place of the
    Apply/Easy Apply button once a posting closes; other sites show similar
    text ("no longer accepting applications", "this position has been
    filled", "job is no longer available") or 404 / redirect to a generic
@@ -148,8 +190,10 @@ filters and fit scoring.
 11. **Report** how many were added or skipped - already-tracked, excluded
     by keywords, outside the experience range, and experience-unclear are
     four different reasons, not one - and how many postings you skipped
-    opening outright in step 8 because step 2 showed they were exact-link
-    duplicates. `add_match.py` fit-scores each new match against the resume
+    opening outright in step 8 because your running list (step 2) showed
+    they were a confirmed duplicate, either already tracked or already
+    seen earlier in this same run. `add_match.py` fit-scores each new match
+    against the resume
     automatically (local Ollama) before it returns, so there's no separate
     "Score fit" step needed - tell the user they can open the Matching Jobs
     page and save the ones they like to Saved Jobs.
@@ -172,7 +216,16 @@ When the user asks to check whether jobs already in the app are still open
 1. Read `data/matched_jobs.json` and `data/saved_positions.json`.
 2. For every Matching Jobs record, and every Saved Jobs record whose
    `posting_status` isn't `"Closed for applications"`, open its `link` in
-   Chrome and look for the same closed signals as in step 8 above.
+   Chrome and look for the same closed signals as in step 8 above - unless
+   its `posting_checked_at` is within the last 3 days, in which case skip
+   it without opening: a posting checked that recently is very unlikely to
+   have changed, and re-opening it on every run just burns tokens for no
+   new information. Still open anything with no `posting_checked_at` at
+   all (never checked), regardless of how long ago it was matched/saved.
+   This 3-day skip only applies to a general "check what's still open"
+   request - if the user names a specific job, or explicitly asks to
+   re-check regardless of when it was last checked, that explicit request
+   overrides the skip for the job(s) in question.
 3. Work out what the check actually established, as one of three outcomes -
    never collapse this to a plain yes/no:
    - **Confirmed open** - the page loads fully and shows an active
@@ -202,17 +255,38 @@ When the user asks to check whether jobs already in the app are still open
    notice was really about something else.
 5. Leave Applied Positions alone - whether the posting is still open doesn't
    matter once the user has already applied.
-6. Report how many were confirmed open, how many confirmed closed, and how
-   many you couldn't tell (naming those) - three numbers, not two.
+6. Report how many were confirmed open, how many confirmed closed, how
+   many you couldn't tell (naming those), and how many you skipped as
+   recently checked (step 2's 3-day rule) - four numbers, not two.
 
 ## Rules
 
+- Already saved or already tracked (matched by job ID/canonical link) means
+  skip, immediately, without opening it or reading its description - don't
+  waste tokens on a job the user has already saved, that's already on the
+  Matching Jobs page, or that you already opened earlier in this same run
+  (step 2).
+- Never narrow search coverage to save tokens - every target title, every
+  target company, and every source (LinkedIn notifications, recommendations,
+  search, Google, and company career pages) gets checked, every run, with
+  the same queries, filters, pagination and scrolling as always. Save
+  tokens by reading efficiently and deduplicating (see above), never by
+  searching less.
 - Always copy the full job description into every match you write to the
-  JSON file - never leave `description` blank or skip it to save time.
+  JSON file - never leave `description` blank, shorten it, or skip it to
+  save time; fit scoring and the user both need the real text.
 - Skip closed postings - never add one that says "no longer accepting
   applications" or similar to the JSON file.
 - Read only. Never click Apply, Easy Apply, Save, message a recruiter or
   change any LinkedIn setting. Saving is done in this app, by the user.
+- Keep progress updates and the final report concise - don't restate the
+  full profile, repeat a job description you already copied, or re-explain
+  something already covered earlier in the same run.
+- Never paste `list_tracked.py`'s output, a full job description, or a
+  matches JSON file's contents into the chat - they're read and written
+  for the scripts to use, not for the user to read there; summarize
+  (counts, company/title) instead and point to the Matching Jobs page for
+  the rest.
 - Close the tabs you opened when you're done.
 - If LinkedIn shows a sign-in wall or a CAPTCHA, stop and ask the user to deal
   with it. Don't try to get around it.
