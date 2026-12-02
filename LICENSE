@@ -1,0 +1,62 @@
+Personal Job Hunter - Personal Noncommercial License 1.0
+
+Copyright (c) 2026 Barak Yacouel. All rights reserved except as expressly
+granted below.
+
+1. Scope
+This license applies to the original Personal Job Hunter code and accompanying
+materials provided by Barak Yacouel (the "Software"). Third-party components
+remain subject to their own licenses; this license does not replace them.
+
+2. Permitted personal use
+You are granted a worldwide, nonexclusive, royalty-free license to download,
+run, copy, and modify the Software solely for your own personal,
+noncommercial purposes, including learning, experimentation, and managing
+your own job search and applications. Seeking paid employment for yourself
+is expressly permitted and is not commercial use under this license.
+You may keep private backups and private modified copies for these purposes.
+
+3. Commercial and organizational use
+Any commercial use requires a separate license obtained in advance from
+Barak Yacouel in writing. Prohibited uses without that license include:
+(a) selling, renting, sublicensing, or charging for access to the Software;
+(b) offering the Software as a hosted service, SaaS, or white-label product;
+(c) using the Software to provide services to clients or other third parties
+    in a business or professional capacity, including paid career coaching,
+    recruitment, and job-search assistance, even when Software access itself
+    is free or included in a broader paid service;
+(d) incorporating the Software or its code into a commercial product or
+    service; and
+(e) using the Software for the internal operations of a business or other
+    organization, except an individual's own personal job search as allowed
+    in section 2.
+
+4. Sharing and notices
+You may share links to the original repository. You may also use the viewing
+and forking features permitted by the applicable hosting platform's terms.
+Other redistribution of the Software or modified versions requires prior
+written permission from Barak Yacouel. Retain this license and all copyright
+notices in any copies or modified versions you make.
+
+5. Ownership and other rights
+Ownership of the Software remains with its respective rights holders.
+No trademark rights or rights beyond those expressly granted are provided.
+Nothing in this license restricts rights that applicable law grants you
+independently of this license. Barak Yacouel may offer separate commercial
+licenses for code and materials he owns or is authorized to license.
+
+6. Termination
+Your permissions under this license terminate automatically if you violate
+its terms. Upon termination, stop using the Software and delete copies under
+your control, except copies you are legally required to retain.
+
+7. Disclaimer
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED
+"AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+THE AUTHORS AND COPYRIGHT HOLDERS SHALL NOT BE LIABLE FOR ANY CLAIM,
+DAMAGES, OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
+
+8. Commercial licensing contact
+Contact Barak Yacouel through https://github.com/barakyac to request written
+permission or a separate commercial license.
