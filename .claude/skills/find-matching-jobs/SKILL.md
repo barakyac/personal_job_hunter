@@ -33,6 +33,25 @@ individual posting's own page (step 8) is different - it's close to a
 single article, there's no narrower container to help, and `get_page_text`
 is fine there as is.
 
+**Batching round trips.** Whenever you can predict a page's whole
+navigate-then-read sequence (steps 3-8 and the re-check workflow almost
+always qualify), issue it as one `browser_batch` call instead of separate
+tool calls across separate turns - e.g. `tabs_create_mcp` (or `navigate`)
+followed by `find` and then the scoped `read_page`, or straight to
+`get_page_text` when no scoping applies. `browser_batch` runs its actions
+sequentially and in one round trip, so it changes nothing about what gets
+read, checked or deduplicated, or the order it happens in - it only removes
+the model turns between steps that were always going to happen one after
+the other anyway. This applies across tabs too: when you have several
+independent candidates or postings queued (e.g. a batch of "open each
+remaining candidate" from step 8, or a batch of status re-checks), open
+each in its own tab and navigate/read each in turn inside one
+`browser_batch` call, rather than one tool call per tab per step. Keep
+batches to a handful of items (roughly 3-5) at a time - a batch stops at
+its first error (a permission prompt, a stale link, a sign-in wall), so one
+bad item shouldn't cost you everything already queued behind it; note where
+it stopped and continue with a fresh batch for the rest.
+
 1. **Know the profile.** Read `data/match_profile.json` (target titles,
    location, keywords, exclude keywords, target companies with any
    already-recorded careers-page URL in `company_careers_urls`, and
@@ -50,7 +69,9 @@ is fine there as is.
    scoring (step 10's auto-score pass) reports a real gap between the
    resume and a posting.
 2. **Know what's already tracked, once.** Run `python scripts/list_tracked.py`
-   once at the start and reuse that one list for the whole run - it covers
+   once at the start - in the same turn as step 1's profile/resume reads,
+   since none of the three depends on the others - and reuse that one list
+   for the whole run - it covers
    Matching Jobs, Saved Jobs and Applied Positions alike, so a job already
    saved is just as much a skip as one already in Matching Jobs. As you
    work through steps 3-7, build one running list of every candidate you
