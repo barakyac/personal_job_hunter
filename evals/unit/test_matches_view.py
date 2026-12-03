@@ -603,7 +603,7 @@ def test_saving_profile_persists_lists():
     at.text_input(key="match_titles").set_value("Backend Engineer, AI Infrastructure Engineer")
     at.multiselect(key="match_companies").set_value(["Acme", "Globex"])
     at.text_input(key="match_location").set_value("Tel Aviv, Israel")
-    at.text_input(key="match_excludes").set_value("frontend")
+    at.multiselect(key="match_excludes").set_value(["frontend"])
     at.button[[b.label for b in at.button].index("Save search settings")].click().run()
     assert not at.exception
     profile = storage.load_match_profile()
