@@ -59,6 +59,30 @@ canonical_link = _identity_matcher.canonicalize_link
 _identity = _identity_matcher.identity_key
 
 
+def find_record(records: list[dict], company: str, title: str = "", link: str = "") -> int | None:
+    """Locate a tracked record by link (canonical, exact) first, falling
+    back to company(+title) only when no link was given at all. When a
+    link *was* given but matches nothing, this deliberately does not fall
+    back to company+title: a link means the caller believes it points at
+    one specific tracked posting, and falling back on a mismatch risks
+    silently stamping a company's other posting instead.
+
+    Shared lookup for scripts/CLI callers that identify a record the way a
+    human would (company/title/link strings), as opposed to _find_index
+    above, which locates a record by comparing it against another record
+    object. scripts/update_posting_status.py and
+    scripts/update_application_status.py each used to carry their own
+    private copy of this exact logic."""
+    if link:
+        target = canonical_link(link)
+        if target:
+            for i, r in enumerate(records):
+                if canonical_link(r.get("link", "")) == target:
+                    return i
+            return None
+    return storage.find_record_index(records, company, title, "")
+
+
 def find_tracked(candidate: dict, matched: list[dict] | None = None) -> str | None:
     """Storage-loading wrapper over JobIdentityMatcher.find_tracked() for
     this module's own lifecycle operations - see this module's own

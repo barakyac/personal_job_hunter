@@ -579,6 +579,30 @@ def test_apply_to_applied_jobs_does_not_duplicate_an_existing_applied_job():
     assert storage.load_matched()[0]["match_status"] == storage.MATCH_STATUS_NEW
 
 
+# --- find_record -------------------------------------------------------------
+
+def test_find_record_matches_by_canonically_equal_link():
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    idx = job_matching.find_record(
+        storage.load_applied(), "Acme", link="https://acme.example/jobs/1?utm_source=linkedin&trk=abc"
+    )
+    assert idx == 0
+
+
+def test_find_record_does_not_fall_back_to_company_when_a_link_matches_nothing():
+    storage.save_applied([
+        {"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"},
+        {"company": "Acme", "title": "Data Engineer", "link": "https://acme.example/jobs/2"},
+    ])
+    assert job_matching.find_record(storage.load_applied(), "Acme", link="https://acme.example/jobs/999") is None
+
+
+def test_find_record_falls_back_to_company_and_title_when_no_link_given():
+    storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": ""}])
+    assert job_matching.find_record(storage.load_applied(), "Acme", "Backend Engineer") == 0
+
+
+
 # --- tracked_identities (pre-browse dedup) ----------------------------------
 
 def test_tracked_identities_covers_all_three_buckets():
