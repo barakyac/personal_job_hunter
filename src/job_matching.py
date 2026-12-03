@@ -361,6 +361,52 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
     return True
 
 
+def set_application_status(
+    company: str, new_status: str, title: str = "", link: str = "", *, force: bool = False
+) -> bool:
+    """Move a tracked posting's Applied-pipeline status to `new_status` -
+    the one place that understands the Rejected bookkeeping (sets
+    rejected_from_stage to whatever stage it was rejected from; clears it
+    again if the status ever moves off Rejected), generalized out of
+    mail_view's own suggestion-approval/manual-status controls so a
+    script can make the exact same change those make from the UI.
+
+    If the posting isn't tracked as Applied yet - still only a Matched
+    candidate or a Saved Job, e.g. a rejection email arrives for something
+    the user applied to outside this app and never explicitly marked
+    Applied in here - this promotes it into Applied Positions first (via
+    apply_to_applied_jobs, forcing Saved -> Applied too) when `force` is
+    set. Returns False, writing nothing, when the posting can't be found
+    anywhere, or is only Matched/Saved and `force` wasn't set."""
+    if new_status not in storage.STATUS_OPTIONS:
+        raise ValueError(f"Unknown status: {new_status!r}")
+
+    applied = storage.load_applied()
+    idx = find_record(applied, company, title, link)
+    if idx is None:
+        if not force:
+            return False
+        if not apply_to_applied_jobs({"company": company, "title": title, "link": link}, force=True):
+            return False
+        applied = storage.load_applied()
+        idx = find_record(applied, company, title, link)
+        if idx is None:
+            return False
+
+    current_status = applied[idx].get("status") or "Applied"
+    # Guarded on an actual transition - re-applying the same status (e.g.
+    # the script run twice for the same rejection email) must be a no-op,
+    # not re-stamp rejected_from_stage with "Rejected" itself.
+    if new_status != current_status:
+        if new_status == "Rejected":
+            applied[idx]["rejected_from_stage"] = current_status
+        elif current_status == "Rejected":
+            applied[idx].pop("rejected_from_stage", None)
+    applied[idx]["status"] = new_status
+    storage.save_applied(applied)
+    return True
+
+
 def score_matches(
     records_to_score: list[dict],
     on_progress=None,

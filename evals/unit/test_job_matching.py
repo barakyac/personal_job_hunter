@@ -602,6 +602,97 @@ def test_find_record_falls_back_to_company_and_title_when_no_link_given():
     assert job_matching.find_record(storage.load_applied(), "Acme", "Backend Engineer") == 0
 
 
+# --- set_application_status --------------------------------------------------
+
+def test_set_application_status_updates_an_already_applied_record():
+    storage.save_applied([{
+        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1", "status": "Applied",
+    }])
+    assert job_matching.set_application_status("Acme", "First Call", title="Backend Engineer") is True
+    [record] = storage.load_applied()
+    assert record["status"] == "First Call"
+    assert "rejected_from_stage" not in record
+
+
+def test_set_application_status_records_rejected_from_stage():
+    storage.save_applied([{
+        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1", "status": "Interview",
+    }])
+    assert job_matching.set_application_status("Acme", "Rejected", title="Backend Engineer") is True
+    [record] = storage.load_applied()
+    assert record["status"] == "Rejected"
+    assert record["rejected_from_stage"] == "Interview"
+
+
+def test_set_application_status_reapplying_the_same_status_does_not_corrupt_rejected_from_stage():
+    # Regression guard: re-running with "Rejected" a second time (e.g. the
+    # script run twice by mistake for the same rejection email) must be a
+    # no-op, not overwrite rejected_from_stage with "Rejected" itself.
+    storage.save_applied([{
+        "company": "Acme", "title": "Backend Engineer", "status": "Interview",
+    }])
+    job_matching.set_application_status("Acme", "Rejected", title="Backend Engineer")
+    job_matching.set_application_status("Acme", "Rejected", title="Backend Engineer")
+    [record] = storage.load_applied()
+    assert record["status"] == "Rejected"
+    assert record["rejected_from_stage"] == "Interview"
+
+
+def test_set_application_status_clears_rejected_from_stage_when_moving_off_rejected():
+    storage.save_applied([{
+        "company": "Acme", "title": "Backend Engineer", "status": "Rejected", "rejected_from_stage": "Applied",
+    }])
+    assert job_matching.set_application_status("Acme", "First Call", title="Backend Engineer") is True
+    [record] = storage.load_applied()
+    assert "rejected_from_stage" not in record
+
+
+def test_set_application_status_rejects_an_unknown_status():
+    with pytest.raises(ValueError):
+        job_matching.set_application_status("Acme", "Ghosted")
+
+
+def test_set_application_status_refuses_a_matched_only_posting_without_force():
+    job_matching.add_candidates([_job()], "src")
+    assert job_matching.set_application_status("Acme", "Rejected", title="Backend Engineer") is False
+    assert storage.load_applied() == []
+
+
+def test_set_application_status_forced_promotes_a_matched_only_posting_then_sets_status():
+    # The exact "rejection email for a posting that was only ever a match,
+    # never explicitly marked Applied in this app" case.
+    job_matching.add_candidates([_job()], "src")
+    ok = job_matching.set_application_status(
+        "Acme", "Rejected", title="Backend Engineer", link="https://acme.example/jobs/1", force=True,
+    )
+    assert ok is True
+    [record] = storage.load_applied()
+    assert record["status"] == "Rejected"
+    assert record["rejected_from_stage"] == "Applied"
+    assert storage.load_matched()[0]["match_status"] == storage.MATCH_STATUS_APPLIED
+
+
+def test_set_application_status_forced_promotes_a_saved_only_posting_then_sets_status():
+    # apply_to_applied_jobs's Saved->Applied path still needs a Matched
+    # record to key off of (see its own docstring) - a Saved Job always
+    # has one in the real app, since save_to_saved_jobs promotes from a
+    # match without removing it.
+    job_matching.add_candidates([_job()], "src")
+    storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
+    ok = job_matching.set_application_status(
+        "Acme", "Rejected", title="Backend Engineer", link="https://acme.example/jobs/1", force=True,
+    )
+    assert ok is True
+    assert storage.load_saved() == []
+    [record] = storage.load_applied()
+    assert record["status"] == "Rejected"
+    assert record["rejected_from_stage"] == "Applied"
+
+
+def test_set_application_status_force_does_not_help_a_completely_untracked_posting():
+    assert job_matching.set_application_status("Nobody", "Rejected", force=True) is False
+    assert storage.load_applied() == []
+
 
 # --- tracked_identities (pre-browse dedup) ----------------------------------
 
