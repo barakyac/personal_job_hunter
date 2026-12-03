@@ -204,11 +204,14 @@ def _render_profile_editor(profile: dict) -> None:
                 "Keywords to add to searches", value=", ".join(profile["keywords"]),
                 placeholder="Python, distributed systems", key="match_keywords",
             )
-            excludes = st.text_input(
-                "Exclude job titles mentioning", value=", ".join(profile["exclude_keywords"]),
-                placeholder="frontend, team lead", key="match_excludes",
+            excludes = st.multiselect(
+                "Exclude job titles mentioning", options=profile["exclude_keywords"],
+                default=profile["exclude_keywords"], placeholder="frontend, team lead",
+                key="match_excludes",
                 help="Checked against the job title only, so an incidental mention in the description "
-                     "(e.g. \"reports to the Team Lead\") never excludes an otherwise-good match.",
+                     "(e.g. \"reports to the Team Lead\") never excludes an otherwise-good match. Type "
+                     "a word and press Enter to add it; click the x on a chip to remove it.",
+                accept_new_options=True,
             )
             st.markdown("**Required experience**")
             st.caption("Filter by the minimum years of experience required in the job posting.")
@@ -237,7 +240,7 @@ def _render_profile_editor(profile: dict) -> None:
                         "companies": [c.strip() for c in companies if c.strip()],
                         "location": location.strip(),
                         "keywords": _split_list(keywords),
-                        "exclude_keywords": _split_list(excludes),
+                        "exclude_keywords": [k.strip() for k in excludes if k.strip()],
                         "min_experience_years": min_years,
                         "max_experience_years": max_years,
                     })
