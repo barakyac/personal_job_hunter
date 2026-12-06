@@ -1,5 +1,4 @@
 import base64
-import binascii
 import json
 import os
 import re
@@ -178,15 +177,42 @@ def is_connected() -> bool:
 
 def is_localhost_request() -> bool:
     """Whether the current browser session is connecting from the same
-    machine this app is running on. Gates the in-app Gmail setup form so a
-    visitor to a deployed copy of this app can't (re)configure its OAuth
-    client - only an operator sitting at the machine running it can.
-    Defaults to False (deny) whenever this can't be determined, e.g.
-    outside a real browser session."""
+    machine this app is running on. Gates the in-app Gmail setup form (and
+    the Gmail reset control on an already-configured one) so a visitor to a
+    deployed copy of this app can't (re)configure its OAuth client - only
+    an operator sitting at the machine running it can. Defaults to False
+    (deny) whenever this can't be determined, e.g. outside a real browser
+    session.
+
+    KNOWN LIMIT, not introduced or fixed by this exception-handling pass:
+    Streamlit's st.context.ip_address returns None (never the literal
+    string "localhost"/"127.0.0.1"/"::1") for a real loopback connection,
+    so the `ip_address in LOCALHOST_HOSTNAMES` check below can never be
+    True for an actual local operator - this function's real behavior is
+    driven entirely by the client-supplied `Host` header fallback, which
+    isn't a network-origin fact and could in principle be spoofed by a
+    remote visitor unless something in front of this app validates it.
+    Fixing this needs a non-spoofable signal (e.g. checking the server's
+    own bind address, or an operator-set local sentinel), not just
+    correcting the None comparison - None can also mean "no client context
+    at all," so naively treating None as "is localhost" would fail open
+    instead of closed in that case."""
     try:
         if st.context.ip_address in LOCALHOST_HOSTNAMES:
             return True
     except Exception:  # noqa: BLE001, S110 - st.context access outside a real browser session can fail in unpredictable ways; deny by default per the docstring
+        # Deliberately silent, not just best-effort: this runs on every Mail
+        # Inbox page load, both before a connection exists (gating the setup
+        # form, see _render_connect_section) and after one exists (gating
+        # the reset control, see _render_reset_setup_control) - there's no
+        # safe surface to report a failure to either way, since the visitor
+        # themselves is exactly who this check is evaluating (a caption here
+        # would just tell an untrusted remote visitor their request failed
+        # this check), and this project has no logging to send it to
+        # instead. Denying when this can't be determined is still the right
+        # default for *this* exception-handling decision; it does not by
+        # itself make the overall check reliable on the allow side - see
+        # this function's own docstring for a known, pre-existing limit.
         pass
     try:
         host = (st.context.headers.get("host") or "").split(":")[0].lower()
@@ -524,7 +550,14 @@ def _decode_body_part(part: dict) -> str:
         return ""
     try:
         return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="ignore")
-    except (binascii.Error, TypeError):
+    except (ValueError, TypeError):
+        # ValueError covers binascii.Error (bad padding/alphabet) as well as
+        # the plain ValueError urlsafe_b64decode raises for a non-ASCII str
+        # ("string argument should contain only ASCII characters") - Gmail
+        # API data is normally clean base64url, but this is attacker/email-
+        # controlled content, so a malformed value must degrade to "" here
+        # rather than crash the caller (get_message_link / the rejection
+        # full-body recheck both call this outside their own try blocks).
         return ""
 
 
@@ -675,7 +708,7 @@ def get_message_link(msg_id: str, service=None, company: str = "", title: str = 
     return _best_job_link(_extract_body_text(msg.get("payload", {})), company, title)
 
 
-def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> bool | None:
+def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> tuple[bool | None, str | None]:
     """looks_like_rejection on subject+snippet alone can miss a real
     rejection: Gmail's snippet is a ~200-char preview, and the one real
     rejection email seen live so far opens with a paragraph of thank-you
@@ -687,15 +720,19 @@ def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> 
     truncated preview. The decoded body is used for this one boolean and
     discarded immediately after - never stored or returned - the same
     guarantee get_message_link makes for the body text it reads.
-    Returns None (meaning: keep whatever the snippet already said) if the
-    extra fetch itself fails, rather than failing the whole scan over a
-    best-effort double-check."""
+    Returns (confirmed, error) - confirmed is None (meaning: keep whatever
+    the snippet already said) if the extra fetch itself fails, rather than
+    failing the whole scan over a best-effort double-check; error then
+    carries why, so the caller can record that the double-check didn't
+    happen instead of this looking identical to "double-checked, still not
+    a rejection" - the exact silent-failure shape this function exists to
+    avoid in the first place."""
     try:
         full = service.users().messages().get(userId="me", id=msg_id, format="full").execute()
-    except Exception:  # noqa: BLE001 - Gmail API/transport errors of many kinds; best-effort per the docstring above
-        return None
+    except Exception as exc:  # noqa: BLE001 - Gmail API/transport errors of many kinds; best-effort per the docstring above
+        return None, str(exc)
     body_text = _extract_body_text(full.get("payload", {}))
-    return looks_like_rejection(f"{subject} {body_text}")
+    return looks_like_rejection(f"{subject} {body_text}"), None
 
 
 def search_messages(query: str, service=None, max_results: int = 5) -> list[dict]:
@@ -731,8 +768,10 @@ def search_messages(query: str, service=None, max_results: int = 5) -> list[dict
             raise GmailError(f"Could not read message {item['id']}: {exc}") from exc
         parsed = _parse_message(msg)
         if not parsed["looks_like_rejection"]:
-            confirmed = _recheck_rejection_against_full_body(parsed["id"], parsed["subject"], service)
+            confirmed, recheck_error = _recheck_rejection_against_full_body(parsed["id"], parsed["subject"], service)
             if confirmed is not None:
                 parsed["looks_like_rejection"] = confirmed
+            elif recheck_error is not None:
+                parsed["rejection_recheck_error"] = recheck_error
         messages.append(parsed)
     return messages

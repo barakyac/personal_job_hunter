@@ -17,10 +17,12 @@ OPPORTUNITY_ACTIONS_KEY = "gmail_opportunity_actions"
 OPPORTUNITY_UNVERIFIED_KEY = "gmail_opportunity_unverified"
 OPPORTUNITY_TRACKED_IN_KEY = "gmail_opportunity_tracked_in"
 OPPORTUNITY_REFINE_ERROR_KEY = "gmail_opportunity_refine_error"
+OPPORTUNITY_LINK_ERROR_KEY = "gmail_opportunity_link_error"
 UNLISTED_KEY = "gmail_unlisted_applications"
 UNLISTED_ACTIONS_KEY = "gmail_unlisted_actions"
 UNLISTED_ERRORS_KEY = "gmail_unlisted_errors"
 UNLISTED_TRACKED_IN_KEY = "gmail_unlisted_tracked_in"
+UNLISTED_LINK_ERROR_KEY = "gmail_unlisted_link_error"
 SCAN_WINDOW_DAYS_KEY = "gmail_scan_window_days"
 
 # All three auto-scans below run once per session on every Mail Inbox page
@@ -588,6 +590,12 @@ def _render_message(msg: dict) -> None:
     prefix = "⚠️ " if msg["looks_like_rejection"] else ""
     st.markdown(f"**{prefix}{msg['subject']}**  \n{msg['sender']} - {msg['date']}")
     st.caption(msg["snippet"])
+    if msg.get("rejection_recheck_error"):
+        # gmail_client.search_messages couldn't double-check this message's
+        # full body for a rejection the snippet preview might be missing -
+        # surface that instead of letting it look identical to "double-
+        # checked, not a rejection" (see _recheck_rejection_against_full_body).
+        st.caption(f"⚠️ Couldn't double-check the full message for a rejection ({msg['rejection_recheck_error']}).")
     st.divider()
 
 
@@ -684,8 +692,12 @@ def _add_opportunity_as_saved(msg: dict, provider: dict) -> tuple[str, bool]:
     that metadata+snippet (search_messages never reads the body), so it's
     fetched separately via gmail_client.get_message_link() - a one-off
     full-body read of just this message, done only because the user chose
-    to add it. If that lookup fails or finds nothing, the record is still
-    added with an empty link for the user to fill in. Once the link is
+    to add it. If that lookup finds nothing, the record is still added with
+    an empty link for the user to fill in; if the lookup itself fails (auth,
+    API, an unexpected body shape), the record is still added the same way,
+    but the failure is recorded under OPPORTUNITY_LINK_ERROR_KEY instead of
+    looking identical to "no link in this email" - the same fix applied to
+    job_matching.gmail_alert_candidates's equivalent lookup. Once the link is
     known, its posting text is fetched for the description field and,
     unlike the digest email body, is about this one job only - so it's
     used to refine the subject/snippet-based fields too (see
@@ -719,13 +731,20 @@ def _add_opportunity_as_saved(msg: dict, provider: dict) -> tuple[str, bool]:
     )
     company = fields["company"]
 
+    link_error = None
     try:
         # Best-effort - a failure here (auth, API, or an unexpected shape
         # in a real-world email body) must never block adding the position
-        # itself, so it falls back to an empty link rather than raising.
+        # itself, so it falls back to an empty link rather than raising. But
+        # unlike get_message_link's own "no link found in this body" (which
+        # it returns as "", not an exception), a real failure here is
+        # recorded under OPPORTUNITY_LINK_ERROR_KEY instead of being
+        # silently folded into that same "" - see job_matching.
+        # gmail_alert_candidates for the same fix applied there first.
         link = gmail_client.get_message_link(msg["id"], company=company, title=fields["title"])
-    except Exception:  # noqa: BLE001 - auth/API/shape errors; best-effort per the comment above
+    except Exception as exc:  # noqa: BLE001 - auth/API/shape errors; best-effort per the comment above
         link = ""
+        link_error = str(exc)
 
     description = _fetch_description(link)
     refine_error = None
@@ -759,6 +778,8 @@ def _add_opportunity_as_saved(msg: dict, provider: dict) -> tuple[str, bool]:
         st.session_state.setdefault(OPPORTUNITY_UNVERIFIED_KEY, {})[msg["id"]] = fields["unverified"]
     if refine_error:
         st.session_state.setdefault(OPPORTUNITY_REFINE_ERROR_KEY, {})[msg["id"]] = refine_error
+    if link_error:
+        st.session_state.setdefault(OPPORTUNITY_LINK_ERROR_KEY, {})[msg["id"]] = link_error
     return fields["company"], True
 
 
@@ -822,12 +843,15 @@ def _render_opportunity(msg: dict, provider: dict) -> None:
     if action == "added":
         unverified = st.session_state.get(OPPORTUNITY_UNVERIFIED_KEY, {}).get(msg["id"])
         refine_error = st.session_state.get(OPPORTUNITY_REFINE_ERROR_KEY, {}).get(msg["id"])
-        # unverified and refine_error are independent outcomes (unverified
-        # fields can come from the posting page too, after a successful
-        # refine) and must both surface when both are set - an elif here
-        # would silently drop the refine failure behind the unverified
-        # caption, the exact collapsed-outcome bug this was meant to fix.
+        link_error = st.session_state.get(OPPORTUNITY_LINK_ERROR_KEY, {}).get(msg["id"])
+        # unverified, refine_error and link_error are independent outcomes
+        # (unverified fields can come from the posting page too, after a
+        # successful refine) and must all surface when set - an elif here
+        # would silently drop one behind another, the exact collapsed-
+        # outcome bug this was meant to fix.
         parts = []
+        if link_error:
+            parts.append(f"couldn't fetch the posting link from this email ({link_error})")
         if refine_error:
             parts.append(f"with the email's own fields only - couldn't refine from the posting page ({refine_error})")
         if unverified:
@@ -884,16 +908,24 @@ def _add_unlisted_as_applied(item: dict) -> bool:
     confirmation the application was already sent. Best-effort fetches the
     job posting link out of the message body (see
     gmail_client.get_message_link); falls back to an empty link if that
-    fails or finds nothing. Returns whether it was actually added - False
-    when _application_already_tracked's screen at scan time has gone stale
-    (another path tracked the same company+title since)."""
+    finds nothing, or if the lookup itself fails - in the failure case the
+    record is still added, but the failure is recorded under
+    UNLISTED_LINK_ERROR_KEY instead of looking identical to "no link in
+    this email" (same fix as _add_opportunity_as_saved above). Returns
+    whether it was actually added - False when _application_already_
+    tracked's screen at scan time has gone stale (another path tracked the
+    same company+title since)."""
     msg, fields = item["msg"], item["fields"]
+    link_error = None
     try:
         # Best-effort, same as _add_opportunity_as_saved - never block
-        # adding the position over a link-lookup failure.
+        # adding the position over a link-lookup failure, but don't let a
+        # real failure look identical to "no link in this email" either -
+        # see UNLISTED_LINK_ERROR_KEY below.
         link = gmail_client.get_message_link(msg["id"], company=fields["company"], title=fields["title"])
-    except Exception:  # noqa: BLE001 - same as _add_opportunity_as_saved above
+    except Exception as exc:  # noqa: BLE001 - same as _add_opportunity_as_saved above
         link = ""
+        link_error = str(exc)
     today = dt.date.today().isoformat()
     candidate = {
         "company": fields["company"],
@@ -912,6 +944,8 @@ def _add_unlisted_as_applied(item: dict) -> bool:
     )
     if result["added"]:
         action = "added"
+        if link_error:
+            st.session_state.setdefault(UNLISTED_LINK_ERROR_KEY, {})[msg["id"]] = link_error
     elif result["reason"] == "invalid":
         action = "invalid"
     else:
@@ -955,11 +989,16 @@ def _render_unlisted_application(item: dict) -> None:
     _render_message(msg)
     action = st.session_state.get(UNLISTED_ACTIONS_KEY, {}).get(msg["id"])
     if action == "added":
+        link_error = st.session_state.get(UNLISTED_LINK_ERROR_KEY, {}).get(msg["id"])
+        parts = []
+        if link_error:
+            parts.append(f"couldn't fetch the posting link from this email ({link_error})")
         if fields.get("unverified"):
-            st.caption(
-                f"Added to Applied Positions as {fields['company']} - couldn't verify "
-                f"{', '.join(fields['unverified'])} against the source text; worth a second look."
+            parts.append(
+                f"couldn't verify {', '.join(fields['unverified'])} against the source text; worth a second look"
             )
+        if parts:
+            st.caption(f"Added to Applied Positions as {fields['company']} - " + "; ".join(parts) + ".")
         else:
             st.caption(f"Added to Applied Positions as {fields['company']}.")
         return

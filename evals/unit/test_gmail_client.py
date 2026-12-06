@@ -641,7 +641,11 @@ def test_search_messages_skips_full_body_fetch_when_snippet_already_flags_reject
 
 def test_search_messages_full_body_recheck_failure_falls_back_to_snippet_result():
     """A best-effort double-check failing (quota, network) shouldn't fail
-    the whole scan - it should just leave the snippet-based result as is."""
+    the whole scan - it should just leave the snippet-based result as is,
+    but must record that the double-check didn't happen (rejection_recheck_
+    error) rather than let this look identical to "double-checked, still
+    not a rejection" - missing a real rejection is the worst failure mode
+    here (see _recheck_rejection_against_full_body)."""
     metadata_msg = {
         "id": "3",
         "threadId": "t3",
@@ -660,6 +664,7 @@ def test_search_messages_full_body_recheck_failure_falls_back_to_snippet_result(
     messages = gmail_client.search_messages('"Acme"', service=service)
 
     assert messages[0]["looks_like_rejection"] is False
+    assert messages[0]["rejection_recheck_error"]
 
 
 def test_search_messages_no_results():
@@ -710,6 +715,29 @@ def test_get_message_link_extracts_url_from_html_part_and_skips_footer_links():
 
 def test_get_message_link_returns_empty_string_when_no_link_found():
     payload = {"mimeType": "text/plain", "body": {"data": _b64("No links here.")}}
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    assert gmail_client.get_message_link("1", service=service) == ""
+
+
+def test_decode_body_part_returns_empty_string_for_non_ascii_data():
+    """base64.urlsafe_b64decode raises a plain ValueError (not
+    binascii.Error) for a non-ASCII str - regression test for the
+    narrowed except in _decode_body_part, which must still catch this
+    rather than let it propagate and crash the caller (get_message_link /
+    the rejection full-body recheck both call this outside their own try
+    blocks - see _recheck_rejection_against_full_body)."""
+    assert gmail_client._decode_body_part({"body": {"data": "café"}}) == ""
+
+
+def test_decode_body_part_returns_empty_string_for_invalid_base64_padding():
+    # A single-character payload: no padding count (-len % 4) can make this
+    # a valid base64 length, so urlsafe_b64decode raises binascii.Error.
+    assert gmail_client._decode_body_part({"body": {"data": "a"}}) == ""
+
+
+def test_get_message_link_does_not_crash_on_malformed_body_data():
+    payload = {"mimeType": "text/plain", "body": {"data": "café"}}
     service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
 
     assert gmail_client.get_message_link("1", service=service) == ""
@@ -902,6 +930,20 @@ def test_env_var_and_secrets_take_priority_over_persisted_config(monkeypatch):
 
     monkeypatch.setattr(gmail_client.st, "secrets", {gmail_client.CLIENT_SECRET_ENV_VAR: "secrets-secret"})
     assert gmail_client.client_secret() == "secrets-secret"
+
+
+def test_load_persisted_config_ignores_corrupt_config_file():
+    """A half-written disk write (crash mid-save, concurrent writers) could
+    leave config_file() holding truncated/non-JSON bytes. _load_persisted_
+    config's narrowed (json.JSONDecodeError, OSError, UnicodeDecodeError)
+    catch must still degrade to {} for this, the same as "file doesn't
+    exist" - not propagate and break client_id()/is_app_configured()."""
+    gmail_client.data_dir().mkdir(parents=True, exist_ok=True)
+    gmail_client.config_file().write_text("{not valid json", encoding="utf-8")
+
+    assert gmail_client._load_persisted_config() == {}
+    assert gmail_client.client_id() is None
+    assert not gmail_client.is_app_configured()
 
 
 def test_has_persisted_config_false_when_never_saved():

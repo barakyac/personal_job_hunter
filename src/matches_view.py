@@ -126,6 +126,11 @@ def _row_key(record: dict) -> str:
 
 def _fit_sort_key(record: dict) -> float:
     try:
+        # dict.get() types this as Any | None, and mypy flags the None half
+        # of that against float()'s signature; record.get("fit_score") can
+        # also genuinely be a non-numeric sentinel at runtime (not just
+        # None) on an unscored record - the except below is the real guard
+        # for both, this ignore just silences the static-only None case.
         return -float(record.get("fit_score"))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return float("inf")
@@ -639,7 +644,7 @@ def render() -> None:
                 if score in (None, ""):
                     return True
                 try:
-                    return float(score) >= min_fit  # type: ignore[arg-type]
+                    return float(score) >= min_fit
                 except (TypeError, ValueError):
                     return True
 

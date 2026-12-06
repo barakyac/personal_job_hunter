@@ -315,6 +315,44 @@ def test_auto_scans_on_first_render_without_a_button_click(monkeypatch):
     assert any("Last synced" in c.value for c in at.caption)
 
 
+def test_rejection_recheck_failure_is_surfaced_not_silent(monkeypatch):
+    """When gmail_client.search_messages couldn't double-check a message's
+    full body for a rejection (see rejection_recheck_error), _render_message
+    must say so - not let it look identical to "double-checked, not a
+    rejection", the exact silent-failure shape _recheck_rejection_against_
+    full_body exists to avoid."""
+    _connect()
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+
+    def fake_search(query, service=None, max_results=5):
+        if query.startswith('subject:"Acme"'):
+            return [
+                {
+                    "id": "1",
+                    "thread_id": "t1",
+                    "subject": "Update on your application",
+                    "sender": "hr@acme.com",
+                    "date": "Mon, 1 Jan 2026",
+                    "snippet": "Thanks for your patience.",
+                    "looks_like_rejection": False,
+                    "rejection_recheck_error": "Could not read message 1: quota exceeded",
+                }
+            ]
+        return []
+
+    monkeypatch.setattr(gmail_client, "search_messages", fake_search)
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert any("Couldn't double-check" in c.value and "quota exceeded" in c.value for c in at.caption)
+
+
 def test_applied_company_with_a_domain_shaped_name_matches_mail_naming_it_plainly(monkeypatch):
     """Regression guard, end to end through render(): a company saved as
     its own domain (e.g. "Koda.security") isn't necessarily spelled that
@@ -1309,6 +1347,11 @@ def test_adding_opportunity_falls_back_to_blank_link_when_lookup_fails(monkeypat
     assert not at.exception
     saved = storage.load_saved()
     assert saved[0]["link"] == ""
+    # The empty link must not look identical to "no link found in this
+    # email" - a real lookup failure (boom) has to be told apart from that,
+    # or a dead "Open posting" button gives no hint why (see
+    # OPPORTUNITY_LINK_ERROR_KEY).
+    assert any("couldn't fetch the posting link" in c.value and "boom" in c.value for c in at.caption)
 
 
 def test_adding_opportunity_falls_back_to_email_fields_when_refinement_fails(monkeypatch):
@@ -2285,6 +2328,71 @@ def test_adding_untracked_application_fetches_link_from_message_body(monkeypatch
     assert not at.exception
     applied = storage.load_applied()
     assert applied[0]["link"] == "https://acme.example/jobs/42"
+
+
+def test_adding_untracked_application_surfaces_a_link_lookup_failure(monkeypatch):
+    """A real get_message_link failure (auth, API, shape) must not look
+    identical to "no link found in this email" - see UNLISTED_LINK_ERROR_KEY,
+    the same fix already made for _add_opportunity_as_saved. A second,
+    still-pending item (Globex) is included so the per-item detail cards
+    actually render instead of collapsing to the "All clear" summary (see
+    test_skipped_unlisted_application_no_longer_counts_as_pending) - that
+    collapse is intentional, established behavior once nothing is left
+    pending, not something this test should fight."""
+    _connect_for_unlisted_scan(monkeypatch)
+
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "id": "app-1",
+                    "thread_id": "t1",
+                    "subject": "Thank you for applying to Acme",
+                    "sender": "careers@acme.example",
+                    "date": "Mon, 1 Jan 2026",
+                    "snippet": "We received your application.",
+                    "looks_like_rejection": False,
+                },
+                {
+                    "id": "app-2",
+                    "thread_id": "t2",
+                    "subject": "Thank you for applying to Globex",
+                    "sender": "careers@globex.example",
+                    "date": "Tue, 2 Jan 2026",
+                    "snippet": "We received your application.",
+                    "looks_like_rejection": False,
+                },
+            ]
+            if "thank you for applying" in query
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
+            "company": "Acme" if "Acme" in description else "Globex",
+            "title": "Backend Engineer",
+            "location": "Remote",
+            "salary": "",
+        },
+    )
+
+    def raising_get_link(msg_id, service=None, company="", title=""):
+        raise gmail_client.GmailError("boom")
+
+    monkeypatch.setattr(gmail_client, "get_message_link", raising_get_link)
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="scan_unlisted_btn").click().run()
+    at = at.button(key="add_unlisted_app-1").click().run()
+
+    assert not at.exception
+    applied = storage.load_applied()
+    assert applied[0]["link"] == ""
+    assert any("couldn't fetch the posting link" in c.value and "boom" in c.value for c in at.caption)
 
 
 def test_adding_untracked_application_fetches_description_from_posting_link(monkeypatch):

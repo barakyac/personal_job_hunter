@@ -44,8 +44,10 @@ the actual scope.
    `requirements.txt` that the Dockerfile's `pip install` step will pick up
    automatically, vs. a new env var the container needs at runtime).
 
-6. **Run the suite.** `pytest evals/unit -v` - this is exactly what CI runs
-   on push/PR; a diff that doesn't pass it locally won't pass there either.
+6. **Run the suite.** `pytest evals/unit -v` plus `ruff check .`, `ruff
+   format --check .`, and `mypy src app.py` - this is what CI runs on
+   push/PR (see `.github/workflows/ci.yml`); a diff that doesn't pass these
+   locally won't pass there either.
 
 ## Reporting
 

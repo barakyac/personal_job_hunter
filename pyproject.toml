@@ -1,6 +1,15 @@
 [tool.ruff]
 line-length = 120
 
+[tool.ruff.lint]
+# BLE/S110/S112 are what the `# noqa` comments on narrowed/kept exception
+# handlers throughout src/ actually reference - without selecting them here,
+# those noqa directives enforce nothing (ruff doesn't flag the underlying
+# broad `except Exception:` at all) and a brand-new bare `except Exception:
+# pass` would pass CI silently. RUF100 catches a noqa comment that no
+# longer matches anything selected, so this list doesn't drift unnoticed.
+extend-select = ["BLE", "S110", "S112", "RUF100"]
+
 [tool.pytest.ini_options]
 testpaths = ["evals"]
 markers = [

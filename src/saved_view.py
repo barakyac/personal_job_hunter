@@ -21,6 +21,11 @@ def _unverified_fields_warning(fields: dict) -> str:
 
 def _fit_score_sort_key(record: dict) -> float:
     try:
+        # dict.get() types this as Any | None, and mypy flags the None half
+        # of that against float()'s signature; record.get("fit_score") can
+        # also genuinely be a non-numeric sentinel at runtime ("", a string)
+        # on a partially-filled record - the except below is the real guard
+        # for both, this ignore just silences the static-only None case.
         return -float(record.get("fit_score"))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return float("inf")  # not yet scored - sorts after every scored position
