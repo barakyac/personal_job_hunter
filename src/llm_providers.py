@@ -6,6 +6,7 @@ the same choice instead of being hardcoded to Ollama."""
 
 import os
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 from dotenv import set_key
@@ -35,7 +36,7 @@ def env_path() -> Path:
 # doesn't. For Ollama these are genuinely two different models
 # (qwen3.5:9b/4b); Claude/ChatGPT have no such split yet, so their fast tier
 # is just their only model.
-PROVIDERS = {
+PROVIDERS: dict[str, dict[str, Any]] = {
     "Local (Ollama)": {
         "module": ollama_client,
         "model": ollama_client.DEFAULT_MODEL,

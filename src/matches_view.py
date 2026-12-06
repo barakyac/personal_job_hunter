@@ -126,7 +126,7 @@ def _row_key(record: dict) -> str:
 
 def _fit_sort_key(record: dict) -> float:
     try:
-        return -float(record.get("fit_score"))
+        return -float(record.get("fit_score"))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return float("inf")
 
@@ -639,7 +639,7 @@ def render() -> None:
                 if score in (None, ""):
                     return True
                 try:
-                    return float(score) >= min_fit
+                    return float(score) >= min_fit  # type: ignore[arg-type]
                 except (TypeError, ValueError):
                     return True
 

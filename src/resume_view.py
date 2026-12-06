@@ -56,6 +56,7 @@ def render() -> None:
     else:
         uploaded = st.file_uploader("Upload resume (PDF or DOCX)", type=["pdf", "docx"])
         if st.button("Use uploaded file", disabled=uploaded is None):
+            assert uploaded is not None
             try:
                 text = resume_extract.extract_text(uploaded)
             except Exception as exc:  # noqa: BLE001 - pypdf/python-docx raise many different error types for a malformed upload
@@ -96,6 +97,7 @@ def render() -> None:
         key=f"personal_file_uploader_{uploader_version}",
     )
     if st.button("Add supporting document", disabled=extra_uploaded is None):
+        assert extra_uploaded is not None
         try:
             resume_extract.extract_text(extra_uploaded)
         except Exception as exc:  # noqa: BLE001 - same as the resume upload above

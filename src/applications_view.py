@@ -105,7 +105,7 @@ def _render_completed() -> None:
                     unsafe_allow_html=True,
                 )
             with cols[1]:
-                color = storage.STATUS_COLORS.get(r.get("status"), "#898781")
+                color = storage.STATUS_COLORS.get(str(r.get("status") or ""), "#898781")
                 st.markdown(
                     f'<span class="jh-badge" style="background:{color}22;color:{color};">{r.get("status")}</span>',
                     unsafe_allow_html=True,
@@ -153,14 +153,14 @@ def render() -> None:
     hide_empty = False
     if tab == "Active":
         with toolbar[1]:
-            view = st.segmented_control(
+            raw_view = st.segmented_control(
                 "View",
                 ["Board", "Table"],
                 default="Board",
                 key="applications_view_mode",
                 label_visibility="collapsed",
             )
-            view = view or "Board"
+            view = raw_view or "Board"
         if view == "Board" and any_stage_empty:
             with toolbar[2]:
                 hide_empty = st.toggle("Hide empty stages", value=False, key="applications_hide_empty_stages")

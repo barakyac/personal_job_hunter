@@ -358,6 +358,7 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
     # fix did) meant a failure writing Applied left the job in neither
     # bucket, with only the rolling backup copy to recover it from.
     if saved is not None:
+        assert saved_idx is not None
         saved.pop(saved_idx)
         storage.save_saved(saved)
     records[idx]["match_status"] = storage.MATCH_STATUS_APPLIED

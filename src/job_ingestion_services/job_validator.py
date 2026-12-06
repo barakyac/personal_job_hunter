@@ -15,6 +15,7 @@ Applied addition.
 
 import datetime as dt
 import re
+from typing import Any
 
 from src import storage
 from src.job_ingestion_services._text import to_number, to_text
@@ -158,7 +159,7 @@ class JobValidator:
         callers (_fit_score_sort_key, the Saved/Matching Jobs UIs) already
         treat None and "" the same way, but score_matches's own tests pin
         None specifically for a not-yet-scored match."""
-        record = {col: "" for col in storage.MATCHED_COLUMNS}
+        record: dict[str, Any] = {col: "" for col in storage.MATCHED_COLUMNS}
         for col in storage.MATCHED_COLUMNS:
             if col == "fit_score":
                 continue

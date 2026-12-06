@@ -21,7 +21,7 @@ def _unverified_fields_warning(fields: dict) -> str:
 
 def _fit_score_sort_key(record: dict) -> float:
     try:
-        return -float(record.get("fit_score"))
+        return -float(record.get("fit_score"))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return float("inf")  # not yet scored - sorts after every scored position
 

@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -215,7 +216,7 @@ MATCHED_COLUMNS = [
     "required_years_min",
 ]
 
-DEFAULT_MATCH_PROFILE = {
+DEFAULT_MATCH_PROFILE: dict[str, Any] = {
     "titles": [],
     "location": "",
     "keywords": [],
@@ -283,7 +284,7 @@ def load_match_profile() -> dict:
     corrupt profile must not take down the whole page - see
     match_profile_is_corrupted() for how a caller can still detect and
     report that this happened."""
-    stored = {}
+    stored: dict[str, Any] = {}
     if _match_profile_file().exists():
         try:
             with _match_profile_file().open("r", encoding="utf-8") as f:

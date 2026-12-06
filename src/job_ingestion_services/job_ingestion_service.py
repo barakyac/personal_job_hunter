@@ -22,6 +22,7 @@ which never call into this one either.
 """
 
 from collections.abc import Callable
+from typing import Any
 
 from src import storage
 from src.data_saver_dir import JobDataSaver
@@ -78,7 +79,7 @@ class JobIngestionService:
         # is still caught by the next candidate's identity check.
         saved = storage.load_saved()
         applied = storage.load_applied()
-        counts = {
+        counts: dict[str, Any] = {
             "added": 0,
             "already_tracked": 0,
             "filtered": 0,

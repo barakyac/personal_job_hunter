@@ -1,4 +1,5 @@
 import os
+from typing import Any, cast
 
 import openai
 
@@ -22,7 +23,7 @@ def _create(messages: list[dict], model: str, timeout: float, **extra) -> str:
     client = openai.OpenAI(timeout=timeout)
 
     try:
-        response = client.chat.completions.create(model=model, messages=messages, **extra)
+        response = client.chat.completions.create(model=model, messages=cast(Any, messages), **extra)
     except openai.AuthenticationError as exc:
         raise OpenAIError("ChatGPT rejected the API key - check OPENAI_API_KEY.") from exc
     except openai.RateLimitError as exc:
