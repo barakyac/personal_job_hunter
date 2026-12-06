@@ -44,9 +44,7 @@ def render() -> None:
     # Defaults to Edit so the raw text area is there on first load (and for
     # every existing caller/test that writes to it directly) - Preview is an
     # explicit opt-in for a cleaner read, not a replacement for editing.
-    mode = st.segmented_control(
-        "Resume view", ["Edit", "Preview"], default="Edit", key="resume_view_mode"
-    )
+    mode = st.segmented_control("Resume view", ["Edit", "Preview"], default="Edit", key="resume_view_mode")
     mode = mode or "Edit"
 
     if mode == "Preview":
@@ -159,10 +157,7 @@ def _run_batch_analysis(loader, saver, filter_status: str | None, provider: dict
         return
 
     records = loader()
-    targets = [
-        i for i, r in enumerate(records)
-        if not filter_status or (r.get("status") or "") == filter_status
-    ]
+    targets = [i for i, r in enumerate(records) if not filter_status or (r.get("status") or "") == filter_status]
     if not targets:
         st.info("Nothing to analyze.")
         return

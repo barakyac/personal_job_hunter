@@ -150,9 +150,12 @@ def test_selecting_claude_routes_analyze_saved_jobs_through_anthropic_client(mon
 
     calls = []
     monkeypatch.setattr(
-        fit_analysis, "analyze_many",
+        fit_analysis,
+        "analyze_many",
         lambda resume_text, records, targets, on_progress=None, model=None, provider=None: (
-            calls.append((model, provider)), records[0].__setitem__("fit_score", 8), []
+            calls.append((model, provider)),
+            records[0].__setitem__("fit_score", 8),
+            [],
         )[-1],
     )
 
@@ -223,7 +226,15 @@ def test_fit_list_shows_placeholder_when_empty():
 
 def test_fit_list_shows_score_and_notes_for_saved_positions():
     storage.save_saved(
-        [{"company": "Acme", "title": "Backend", "link": "https://acme.example/jobs/1", "fit_score": 7, "fit_notes": "Good overlap on backend skills."}]
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "link": "https://acme.example/jobs/1",
+                "fit_score": 7,
+                "fit_notes": "Good overlap on backend skills.",
+            }
+        ]
     )
 
     at = AppTest.from_function(_render_resume).run()

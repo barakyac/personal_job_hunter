@@ -12,6 +12,7 @@ def _job(**overrides):
 
 # --- ingest_matches (Matching Jobs) -----------------------------------------
 
+
 def test_ingest_matches_adds_a_new_candidate_and_returns_the_built_record():
     counts = service.ingest_matches([_job()], "src")
 
@@ -90,6 +91,7 @@ def test_ingest_matches_applies_discovery_filters():
 
 # --- ingest_tracked_record (Saved Jobs / Applied Positions) ----------------
 
+
 def test_ingest_tracked_record_adds_a_new_saved_record():
     result = service.ingest_tracked_record(_job(), "saved", validator.build_saved_record)
 
@@ -165,9 +167,7 @@ def test_ingest_tracked_record_reports_a_malformed_candidate_as_invalid_without_
 def test_ingest_tracked_record_force_bypasses_the_duplicate_check():
     service.ingest_tracked_record(_job(), "saved", validator.build_saved_record)
 
-    result = service.ingest_tracked_record(
-        _job(), "saved", validator.build_saved_record, force=True
-    )
+    result = service.ingest_tracked_record(_job(), "saved", validator.build_saved_record, force=True)
 
     assert result["added"] is True
     assert len(storage.load_saved()) == 2
@@ -191,6 +191,7 @@ def test_ingest_tracked_record_rejects_an_unknown_destination():
 
 
 # --- delegation to JobDataSaver --------------------------------------------
+
 
 def test_ingest_matches_delegates_the_write_to_the_injected_saver():
     calls = []

@@ -137,22 +137,28 @@ def test_save_match_profile_prunes_careers_urls_for_companies_no_longer_tracked(
     # Regression guard: this invariant used to be enforced only in
     # matches_view.py's own save handler, so any other writer (a script, a
     # future caller) could reintroduce an orphaned careers URL.
-    storage.save_match_profile({
-        "companies": ["Acme", "Globex"],
-        "company_careers_urls": {"Acme": "https://acme.example/careers"},
-    })
-    storage.save_match_profile({
-        "companies": ["Globex"],
-        "company_careers_urls": {"Acme": "https://acme.example/careers"},
-    })
+    storage.save_match_profile(
+        {
+            "companies": ["Acme", "Globex"],
+            "company_careers_urls": {"Acme": "https://acme.example/careers"},
+        }
+    )
+    storage.save_match_profile(
+        {
+            "companies": ["Globex"],
+            "company_careers_urls": {"Acme": "https://acme.example/careers"},
+        }
+    )
     assert storage.load_match_profile()["company_careers_urls"] == {}
 
 
 def test_save_match_profile_keeps_careers_urls_for_companies_still_tracked():
-    storage.save_match_profile({
-        "companies": ["Acme", "Globex"],
-        "company_careers_urls": {"Acme": "https://acme.example/careers"},
-    })
+    storage.save_match_profile(
+        {
+            "companies": ["Acme", "Globex"],
+            "company_careers_urls": {"Acme": "https://acme.example/careers"},
+        }
+    )
     assert storage.load_match_profile()["company_careers_urls"] == {"Acme": "https://acme.example/careers"}
 
 

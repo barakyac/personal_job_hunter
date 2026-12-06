@@ -38,6 +38,7 @@ DEFAULT_REDIRECT_URI = "http://localhost:8501"
 #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 TOKEN_ENCRYPTION_KEY_ENV_VAR = "GMAIL_TOKEN_ENCRYPTION_KEY"
 
+
 def data_dir() -> Path:
     """Resolved fresh on every call, like src/storage.py's data_dir() of the
     same name - see that function's docstring for why a module-level
@@ -226,7 +227,7 @@ def save_oauth_config(raw_client_id: str, raw_client_secret: str) -> None:
 
 
 def clear_oauth_config() -> None:
-    """"Reset Gmail setup": clear the locally-saved OAuth client config and
+    """ "Reset Gmail setup": clear the locally-saved OAuth client config and
     any saved token, since a token is only usable with the client/key it
     was created under. Leaves st.secrets/env-based config (a real deployed
     setup) untouched - there's nothing in config_file() to clear in that
@@ -266,8 +267,8 @@ def save_token(token: dict) -> None:
     if not refresh_token:
         raise GmailAuthError(
             "Google didn't return a refresh token. Remove this app's access on the Google "
-            "Account permissions page (myaccount.google.com/permissions), then try \"Connect "
-            "with Google\" again."
+            'Account permissions page (myaccount.google.com/permissions), then try "Connect '
+            'with Google" again.'
         )
     creds = Credentials(
         token=token.get("access_token"),
@@ -285,9 +286,7 @@ EXPIRED_CONNECTION_MESSAGE = 'Your Gmail connection expired, click "Connect with
 
 def _load_credentials() -> Credentials:
     if not token_file().exists():
-        raise GmailAuthError(
-            "Gmail isn't connected yet. Click \"Connect with Google\" on the Mail Inbox page."
-        )
+        raise GmailAuthError('Gmail isn\'t connected yet. Click "Connect with Google" on the Mail Inbox page.')
     fernet = _fernet()
     try:
         info = json.loads(fernet.decrypt(token_file().read_bytes()).decode("utf-8"))
@@ -582,7 +581,7 @@ def _anchor_positions(body_lower: str, text: str) -> list[int]:
     return [
         m.start()
         for m in re.finditer(re.escape(text), body_lower)
-        if not any(marker in body_lower[max(0, m.start() - 60): m.end() + 20] for marker in _ANCHOR_EXCLUDE_MARKERS)
+        if not any(marker in body_lower[max(0, m.start() - 60) : m.end() + 20] for marker in _ANCHOR_EXCLUDE_MARKERS)
     ]
 
 
@@ -709,12 +708,7 @@ def search_messages(query: str, service=None, max_results: int = 5) -> list[dict
         return []
     service = service or get_service()
     try:
-        result = (
-            service.users()
-            .messages()
-            .list(userId="me", q=query, maxResults=max_results)
-            .execute()
-        )
+        result = service.users().messages().list(userId="me", q=query, maxResults=max_results).execute()
     except Exception as exc:
         raise GmailError(f"Gmail search failed: {exc}") from exc
 

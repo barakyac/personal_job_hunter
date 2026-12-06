@@ -10,15 +10,40 @@ def _render():
 
 
 def _seed():
-    storage.save_matched([
-        {"company": "Low", "title": "Backend", "link": "https://low.example", "source": storage.MATCH_SOURCE_GMAIL,
-         "match_status": storage.MATCH_STATUS_NEW, "fit_score": 3, "fit_notes": "", "date_found": "2026-11-20"},
-        {"company": "High", "title": "Backend", "link": "https://high.example",
-         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": 9,
-         "fit_notes": "great", "date_found": "2026-11-21", "description": "desc"},
-        {"company": "Gone", "title": "Backend", "link": "https://gone.example", "source": storage.MATCH_SOURCE_GMAIL,
-         "match_status": storage.MATCH_STATUS_DISMISSED, "fit_score": None, "date_found": "2026-11-21"},
-    ])
+    storage.save_matched(
+        [
+            {
+                "company": "Low",
+                "title": "Backend",
+                "link": "https://low.example",
+                "source": storage.MATCH_SOURCE_GMAIL,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": 3,
+                "fit_notes": "",
+                "date_found": "2026-11-20",
+            },
+            {
+                "company": "High",
+                "title": "Backend",
+                "link": "https://high.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": 9,
+                "fit_notes": "great",
+                "date_found": "2026-11-21",
+                "description": "desc",
+            },
+            {
+                "company": "Gone",
+                "title": "Backend",
+                "link": "https://gone.example",
+                "source": storage.MATCH_SOURCE_GMAIL,
+                "match_status": storage.MATCH_STATUS_DISMISSED,
+                "fit_score": None,
+                "date_found": "2026-11-21",
+            },
+        ]
+    )
 
 
 def test_scanning_gmail_shows_the_new_match_in_the_same_run(monkeypatch):
@@ -31,9 +56,11 @@ def test_scanning_gmail_shows_the_new_match_in_the_same_run(monkeypatch):
 
     monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
     monkeypatch.setattr(
-        job_matching, "gmail_alert_candidates",
+        job_matching,
+        "gmail_alert_candidates",
         lambda on_progress=None, model=None, provider=None: (
-            [{"company": "Fresh", "title": "Backend Engineer", "link": "https://fresh.example"}], [],
+            [{"company": "Fresh", "title": "Backend Engineer", "link": "https://fresh.example"}],
+            [],
         ),
     )
 
@@ -54,7 +81,8 @@ def test_scanning_gmail_reports_candidates_dropped_for_missing_fields(monkeypatc
 
     monkeypatch.setattr(gmail_client, "is_connected", lambda: True)
     monkeypatch.setattr(
-        job_matching, "gmail_alert_candidates",
+        job_matching,
+        "gmail_alert_candidates",
         lambda on_progress=None, model=None, provider=None: ([{"company": "", "title": "", "link": ""}], []),
     )
 
@@ -124,14 +152,23 @@ def test_description_button_opens_a_dialog_with_the_full_text():
 
 
 def test_why_you_match_dialog_shows_evidence_backed_sections():
-    storage.save_matched([{
-        "company": "High", "title": "Backend", "link": "https://high.example",
-        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": 9,
-        "fit_notes": "great", "fit_matched": "Python: 5 years on resume",
-        "fit_required_gaps": "AWS required; resume only shows GCP",
-        "fit_preferred_gaps": "Kubernetes preferred; not on resume",
-        "fit_unknowns": "On-call experience not mentioned",
-    }])
+    storage.save_matched(
+        [
+            {
+                "company": "High",
+                "title": "Backend",
+                "link": "https://high.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": 9,
+                "fit_notes": "great",
+                "fit_matched": "Python: 5 years on resume",
+                "fit_required_gaps": "AWS required; resume only shows GCP",
+                "fit_preferred_gaps": "Kubernetes preferred; not on resume",
+                "fit_unknowns": "On-call experience not mentioned",
+            }
+        ]
+    )
     at = AppTest.from_function(_render).run()
     button = next(b for b in at.button if b.key and b.key.startswith("match_score_open_"))
     at = button.click().run()
@@ -145,22 +182,36 @@ def test_why_you_match_dialog_shows_evidence_backed_sections():
 
 
 def test_card_shows_closed_posting_status():
-    storage.save_matched([{
-        "company": "Gone Corp", "title": "Backend", "link": "https://gone-corp.example",
-        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW,
-        "posting_status": storage.POSTING_STATUS_CLOSED,
-    }])
+    storage.save_matched(
+        [
+            {
+                "company": "Gone Corp",
+                "title": "Backend",
+                "link": "https://gone-corp.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "posting_status": storage.POSTING_STATUS_CLOSED,
+            }
+        ]
+    )
     at = AppTest.from_function(_render).run()
     assert not at.exception
     assert any(storage.POSTING_STATUS_CLOSED in m.value for m in at.markdown)
 
 
 def test_card_hides_posting_status_when_open():
-    storage.save_matched([{
-        "company": "Fine Corp", "title": "Backend", "link": "https://fine-corp.example",
-        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW,
-        "posting_status": storage.POSTING_STATUS_OPEN,
-    }])
+    storage.save_matched(
+        [
+            {
+                "company": "Fine Corp",
+                "title": "Backend",
+                "link": "https://fine-corp.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "posting_status": storage.POSTING_STATUS_OPEN,
+            }
+        ]
+    )
     at = AppTest.from_function(_render).run()
     assert not at.exception
     assert not any(storage.POSTING_STATUS_OPEN in m.value for m in at.markdown)
@@ -220,9 +271,7 @@ def test_save_button_opens_a_conflict_dialog_even_for_the_same_bucket():
     assert not at.exception
     assert len(storage.load_saved()) == 1
     assert any("already in" in m.value and "Saved Jobs" in m.value for m in at.markdown)
-    assert [r["match_status"] for r in storage.load_matched() if r["company"] == "High"] == [
-        storage.MATCH_STATUS_NEW
-    ]
+    assert [r["match_status"] for r in storage.load_matched() if r["company"] == "High"] == [storage.MATCH_STATUS_NEW]
 
 
 def test_save_button_opens_a_conflict_dialog_instead_of_mislabeling_an_applied_match():
@@ -239,9 +288,7 @@ def test_save_button_opens_a_conflict_dialog_instead_of_mislabeling_an_applied_m
     assert not at.exception
     assert storage.load_saved() == []
     assert any("already in" in m.value and "Applied Positions" in m.value for m in at.markdown)
-    assert [r["match_status"] for r in storage.load_matched() if r["company"] == "High"] == [
-        storage.MATCH_STATUS_NEW
-    ]
+    assert [r["match_status"] for r in storage.load_matched() if r["company"] == "High"] == [storage.MATCH_STATUS_NEW]
 
 
 def test_apply_button_opens_a_conflict_dialog_instead_of_mislabeling_a_saved_match():
@@ -255,9 +302,7 @@ def test_apply_button_opens_a_conflict_dialog_instead_of_mislabeling_a_saved_mat
     assert not at.exception
     assert storage.load_applied() == []
     assert any("already in" in m.value and "Saved Jobs" in m.value for m in at.markdown)
-    assert [r["match_status"] for r in storage.load_matched() if r["company"] == "High"] == [
-        storage.MATCH_STATUS_NEW
-    ]
+    assert [r["match_status"] for r in storage.load_matched() if r["company"] == "High"] == [storage.MATCH_STATUS_NEW]
 
 
 def _render_sync_conflict_dialog():
@@ -268,21 +313,29 @@ def _render_sync_conflict_dialog():
     # sidesteps that AppTest limitation and still exercises its own
     # button handlers exactly as the real dialog would.
     from src import matches_view
+
     record = {"company": "High", "title": "Backend", "link": "https://high.example"}
     matches_view._conflict_dialog(record, "applied", "save")
 
 
 def _render_force_conflict_dialog():
     from src import matches_view
+
     record = {"company": "High", "title": "Backend", "link": "https://high.example"}
     matches_view._conflict_dialog(record, "saved", "apply")
 
 
 def test_conflict_dialog_sync_button_shows_an_error_when_saving_fails(monkeypatch):
-    storage.save_matched([{
-        "company": "High", "title": "Backend", "link": "https://high.example",
-        "match_status": storage.MATCH_STATUS_NEW,
-    }])
+    storage.save_matched(
+        [
+            {
+                "company": "High",
+                "title": "Backend",
+                "link": "https://high.example",
+                "match_status": storage.MATCH_STATUS_NEW,
+            }
+        ]
+    )
     storage.save_applied([{"company": "High", "title": "Backend", "link": "https://high.example"}])
 
     def fail_to_save(records):
@@ -299,10 +352,16 @@ def test_conflict_dialog_sync_button_shows_an_error_when_saving_fails(monkeypatc
 
 
 def test_conflict_dialog_force_button_shows_an_error_when_saving_fails(monkeypatch):
-    storage.save_matched([{
-        "company": "High", "title": "Backend", "link": "https://high.example",
-        "match_status": storage.MATCH_STATUS_NEW,
-    }])
+    storage.save_matched(
+        [
+            {
+                "company": "High",
+                "title": "Backend",
+                "link": "https://high.example",
+                "match_status": storage.MATCH_STATUS_NEW,
+            }
+        ]
+    )
     storage.save_saved([{"company": "High", "title": "Backend", "link": "https://high.example"}])
 
     def fail_to_save(records):
@@ -324,10 +383,16 @@ def test_conflict_dialog_saved_to_applied_force_button_is_labeled_as_a_move():
     # Positions", which promised a copy while apply_to_applied_jobs(force=
     # True) actually removes the Saved record - misleading the user about
     # data loss. The label and caption must now say "move".
-    storage.save_matched([{
-        "company": "High", "title": "Backend", "link": "https://high.example",
-        "match_status": storage.MATCH_STATUS_NEW,
-    }])
+    storage.save_matched(
+        [
+            {
+                "company": "High",
+                "title": "Backend",
+                "link": "https://high.example",
+                "match_status": storage.MATCH_STATUS_NEW,
+            }
+        ]
+    )
     storage.save_saved([{"company": "High", "title": "Backend", "link": "https://high.example"}])
 
     at = AppTest.from_function(_render_force_conflict_dialog).run()
@@ -409,10 +474,18 @@ def test_score_button_shows_an_error_when_saving_fails_instead_of_crashing(monke
     from src import fit_analysis
 
     storage.save_resume("Backend engineer, Python")
-    storage.save_matched([{
-        "company": "High", "title": "Backend", "link": "https://high.example",
-        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
-    }])
+    storage.save_matched(
+        [
+            {
+                "company": "High",
+                "title": "Backend",
+                "link": "https://high.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": None,
+            }
+        ]
+    )
     monkeypatch.setattr(
         fit_analysis, "analyze", lambda resume, job, model=None, provider=None: {"fit_score": 9, "fit_notes": "ok"}
     )
@@ -438,12 +511,26 @@ def test_score_button_keeps_the_failure_warning_visible_when_another_match_succe
     from src import fit_analysis, ollama_client
 
     storage.save_resume("Backend engineer, Python")
-    storage.save_matched([
-        {"company": "Fails", "title": "Backend", "link": "https://fails.example",
-         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None},
-        {"company": "High", "title": "Backend", "link": "https://high.example",
-         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None},
-    ])
+    storage.save_matched(
+        [
+            {
+                "company": "Fails",
+                "title": "Backend",
+                "link": "https://fails.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": None,
+            },
+            {
+                "company": "High",
+                "title": "Backend",
+                "link": "https://high.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": None,
+            },
+        ]
+    )
 
     def fake_analyze(resume, job, model=None, provider=None):
         if job["company"] == "Fails":
@@ -486,18 +573,23 @@ def test_selecting_claude_routes_gmail_scan_and_scoring_through_anthropic_client
 
     scan_calls = []
     monkeypatch.setattr(
-        job_matching, "gmail_alert_candidates",
-        lambda on_progress=None, model=None, provider=None: (
-            scan_calls.append((model, provider)) or ([], [])
-        ),
+        job_matching,
+        "gmail_alert_candidates",
+        lambda on_progress=None, model=None, provider=None: scan_calls.append((model, provider)) or ([], []),
     )
     add_calls = []
     empty_counts = {
-        "added": 0, "invalid": 0, "already_tracked": 0, "filtered": 0,
-        "experience_filtered": 0, "experience_unknown": 0, "score_errors": [],
+        "added": 0,
+        "invalid": 0,
+        "already_tracked": 0,
+        "filtered": 0,
+        "experience_filtered": 0,
+        "experience_unknown": 0,
+        "score_errors": [],
     }
     monkeypatch.setattr(
-        job_matching, "add_candidates",
+        job_matching,
+        "add_candidates",
         lambda candidates, source, profile=None, model=None, provider=None: (
             add_calls.append((model, provider)) or dict(empty_counts)
         ),
@@ -522,17 +614,24 @@ def test_selecting_claude_routes_scoring_through_anthropic_client(monkeypatch):
     from src import anthropic_client, job_matching
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    storage.save_matched([{
-        "company": "High", "title": "Backend", "link": "https://high.example",
-        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
-    }])
+    storage.save_matched(
+        [
+            {
+                "company": "High",
+                "title": "Backend",
+                "link": "https://high.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": None,
+            }
+        ]
+    )
 
     score_calls = []
     monkeypatch.setattr(
-        job_matching, "score_matches",
-        lambda targets, on_progress=None, model=None, provider=None: (
-            score_calls.append((model, provider)) or ([], 1)
-        ),
+        job_matching,
+        "score_matches",
+        lambda targets, on_progress=None, model=None, provider=None: score_calls.append((model, provider)) or ([], 1),
     )
 
     at = AppTest.from_function(_render).run()
@@ -558,33 +657,45 @@ def test_gmail_scan_and_scoring_use_different_ollama_tiers(monkeypatch):
 
     scan_calls = []
     monkeypatch.setattr(
-        job_matching, "gmail_alert_candidates",
-        lambda on_progress=None, model=None, provider=None: (
-            scan_calls.append((model, provider)) or ([], [])
-        ),
+        job_matching,
+        "gmail_alert_candidates",
+        lambda on_progress=None, model=None, provider=None: scan_calls.append((model, provider)) or ([], []),
     )
     add_calls = []
     empty_counts = {
-        "added": 0, "invalid": 0, "already_tracked": 0, "filtered": 0,
-        "experience_filtered": 0, "experience_unknown": 0, "score_errors": [],
+        "added": 0,
+        "invalid": 0,
+        "already_tracked": 0,
+        "filtered": 0,
+        "experience_filtered": 0,
+        "experience_unknown": 0,
+        "score_errors": [],
     }
     monkeypatch.setattr(
-        job_matching, "add_candidates",
+        job_matching,
+        "add_candidates",
         lambda candidates, source, profile=None, model=None, provider=None: (
             add_calls.append((model, provider)) or dict(empty_counts)
         ),
     )
     score_calls = []
     monkeypatch.setattr(
-        job_matching, "score_matches",
-        lambda targets, on_progress=None, model=None, provider=None: (
-            score_calls.append((model, provider)) or ([], 0)
-        ),
+        job_matching,
+        "score_matches",
+        lambda targets, on_progress=None, model=None, provider=None: score_calls.append((model, provider)) or ([], 0),
     )
-    storage.save_matched([{
-        "company": "High", "title": "Backend", "link": "https://high.example",
-        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None,
-    }])
+    storage.save_matched(
+        [
+            {
+                "company": "High",
+                "title": "Backend",
+                "link": "https://high.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": None,
+            }
+        ]
+    )
 
     at = AppTest.from_function(_render).run()
     assert at.selectbox(key="matches_llm_provider").value == "Local (Ollama)"
@@ -620,10 +731,13 @@ def test_companies_persist_after_reload():
 
 
 def test_removing_a_company_chip_drops_its_stored_careers_url_on_save():
-    storage.save_match_profile({
-        **storage.DEFAULT_MATCH_PROFILE, "companies": ["Acme", "Globex"],
-        "company_careers_urls": {"Acme": "https://acme.example/careers"},
-    })
+    storage.save_match_profile(
+        {
+            **storage.DEFAULT_MATCH_PROFILE,
+            "companies": ["Acme", "Globex"],
+            "company_careers_urls": {"Acme": "https://acme.example/careers"},
+        }
+    )
     at = AppTest.from_function(_render).run()
     at.multiselect(key="match_companies").set_value(["Globex"])
     at.button[[b.label for b in at.button].index("Save search settings")].click().run()
@@ -633,10 +747,13 @@ def test_removing_a_company_chip_drops_its_stored_careers_url_on_save():
 
 
 def test_keeping_a_company_chip_preserves_its_stored_careers_url_on_save():
-    storage.save_match_profile({
-        **storage.DEFAULT_MATCH_PROFILE, "companies": ["Acme", "Globex"],
-        "company_careers_urls": {"Acme": "https://acme.example/careers"},
-    })
+    storage.save_match_profile(
+        {
+            **storage.DEFAULT_MATCH_PROFILE,
+            "companies": ["Acme", "Globex"],
+            "company_careers_urls": {"Acme": "https://acme.example/careers"},
+        }
+    )
     at = AppTest.from_function(_render).run()
     at.multiselect(key="match_companies").set_value(["Acme", "Globex", "Initech"])
     at.button[[b.label for b in at.button].index("Save search settings")].click().run()
@@ -658,9 +775,7 @@ def test_saving_profile_persists_experience_bounds():
 
 
 def test_experience_bounds_persist_after_reload():
-    storage.save_match_profile(
-        {**storage.DEFAULT_MATCH_PROFILE, "min_experience_years": 3, "max_experience_years": 6}
-    )
+    storage.save_match_profile({**storage.DEFAULT_MATCH_PROFILE, "min_experience_years": 3, "max_experience_years": 6})
     at = AppTest.from_function(_render).run()
     assert not at.exception
     assert at.number_input(key="match_min_years").value == 3
@@ -745,12 +860,26 @@ def test_min_fit_filter_does_not_hide_an_unscored_match():
     # documented behavior ("hides already-scored matches below this
     # score"). An unscored match (Ollama down, no resume yet) should stay
     # visible, not disappear.
-    storage.save_matched([
-        {"company": "Scored", "title": "Backend", "link": "https://scored.example",
-         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": 2},
-        {"company": "Unscored", "title": "Backend", "link": "https://unscored.example",
-         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": None},
-    ])
+    storage.save_matched(
+        [
+            {
+                "company": "Scored",
+                "title": "Backend",
+                "link": "https://scored.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": 2,
+            },
+            {
+                "company": "Unscored",
+                "title": "Backend",
+                "link": "https://unscored.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": None,
+            },
+        ]
+    )
     at = AppTest.from_function(_render).run()
     at.number_input(key="matches_min_fit").set_value(6)
     at = at.run()
@@ -761,10 +890,18 @@ def test_min_fit_filter_does_not_hide_an_unscored_match():
 
 
 def test_min_fit_filter_does_not_crash_on_a_non_numeric_stored_score():
-    storage.save_matched([
-        {"company": "Weird", "title": "Backend", "link": "https://weird.example",
-         "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": "8/10"},
-    ])
+    storage.save_matched(
+        [
+            {
+                "company": "Weird",
+                "title": "Backend",
+                "link": "https://weird.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+                "fit_score": "8/10",
+            },
+        ]
+    )
     at = AppTest.from_function(_render).run()
     at.number_input(key="matches_min_fit").set_value(6)
     at = at.run()
@@ -775,11 +912,17 @@ def test_min_fit_filter_does_not_crash_on_a_non_numeric_stored_score():
 
 
 def test_card_escapes_html_in_scraped_fields():
-    storage.save_matched([
-        {"company": "<b>Acme</b> & Co", "title": "<script>alert(1)</script>",
-         "link": "https://acme.example", "source": storage.MATCH_SOURCE_LINKEDIN,
-         "match_status": storage.MATCH_STATUS_NEW},
-    ])
+    storage.save_matched(
+        [
+            {
+                "company": "<b>Acme</b> & Co",
+                "title": "<script>alert(1)</script>",
+                "link": "https://acme.example",
+                "source": storage.MATCH_SOURCE_LINKEDIN,
+                "match_status": storage.MATCH_STATUS_NEW,
+            },
+        ]
+    )
     at = AppTest.from_function(_render).run()
     assert not at.exception
     html_blob = "\n".join(m.value for m in at.markdown)

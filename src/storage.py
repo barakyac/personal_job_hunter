@@ -56,6 +56,7 @@ def personal_dir() -> Path:
 def _personal_context_file() -> Path:
     return data_dir() / "personal_context.md"
 
+
 PIPELINE_STATUSES = [
     "Applied",
     "First Call",
@@ -70,14 +71,14 @@ STATUS_OPTIONS = PIPELINE_STATUSES + OUTCOME_STATUSES
 # In-process pipeline stages take the fixed categorical hue order (identity,
 # not sentiment); terminal outcomes take the reserved status-palette colors.
 STATUS_COLORS = {
-    "Applied": "#2a78d6",                 # categorical slot 1 - blue
-    "First Call": "#eb6834",              # categorical slot 2 - orange
+    "Applied": "#2a78d6",  # categorical slot 1 - blue
+    "First Call": "#eb6834",  # categorical slot 2 - orange
     "Assignment / Home Test": "#1baf7a",  # categorical slot 3 - aqua
-    "Interview": "#eda100",               # categorical slot 4 - yellow
-    "Reference Check": "#e87ba4",         # categorical slot 5 - magenta
-    "Offer": "#0ca30c",                   # status: good
-    "Rejected": "#d03b3b",                # status: critical
-    "Withdrawn": "#898781",               # muted
+    "Interview": "#eda100",  # categorical slot 4 - yellow
+    "Reference Check": "#e87ba4",  # categorical slot 5 - magenta
+    "Offer": "#0ca30c",  # status: good
+    "Rejected": "#d03b3b",  # status: critical
+    "Withdrawn": "#898781",  # muted
 }
 
 # Whether the job posting itself is still accepting applications - distinct
@@ -96,14 +97,38 @@ POSTING_STATUS_OPTIONS = [POSTING_STATUS_OPEN, POSTING_STATUS_CLOSED, POSTING_ST
 FIT_DETAIL_COLUMNS = ["fit_matched", "fit_required_gaps", "fit_preferred_gaps", "fit_unknowns"]
 
 SAVED_COLUMNS = [
-    "company", "title", "link", "location", "salary", "posting_status", "posting_checked_at",
-    "date_saved", "notes", "description", "fit_score", "fit_notes", *FIT_DETAIL_COLUMNS,
+    "company",
+    "title",
+    "link",
+    "location",
+    "salary",
+    "posting_status",
+    "posting_checked_at",
+    "date_saved",
+    "notes",
+    "description",
+    "fit_score",
+    "fit_notes",
+    *FIT_DETAIL_COLUMNS,
     "required_years_min",
 ]
 APPLIED_COLUMNS = [
-    "company", "title", "link", "location", "salary",
-    "date_saved", "date_applied", "status", "rejected_from_stage", "notes",
-    "call_notes", "description", "fit_score", "fit_notes", *FIT_DETAIL_COLUMNS, "required_years_min",
+    "company",
+    "title",
+    "link",
+    "location",
+    "salary",
+    "date_saved",
+    "date_applied",
+    "status",
+    "rejected_from_stage",
+    "notes",
+    "call_notes",
+    "description",
+    "fit_score",
+    "fit_notes",
+    *FIT_DETAIL_COLUMNS,
+    "required_years_min",
 ]
 
 
@@ -172,9 +197,22 @@ MATCH_SOURCE_GOOGLE_CLAUDE = "Google (Claude)"
 MATCH_SOURCE_OPTIONS = [MATCH_SOURCE_GMAIL, MATCH_SOURCE_GOOGLE, MATCH_SOURCE_LINKEDIN, MATCH_SOURCE_GOOGLE_CLAUDE]
 
 MATCHED_COLUMNS = [
-    "company", "title", "link", "location", "salary", "source", "source_detail",
-    "date_found", "match_status", "posting_status", "posting_checked_at",
-    "description", "fit_score", "fit_notes", *FIT_DETAIL_COLUMNS, "required_years_min",
+    "company",
+    "title",
+    "link",
+    "location",
+    "salary",
+    "source",
+    "source_detail",
+    "date_found",
+    "match_status",
+    "posting_status",
+    "posting_checked_at",
+    "description",
+    "fit_score",
+    "fit_notes",
+    *FIT_DETAIL_COLUMNS,
+    "required_years_min",
 ]
 
 DEFAULT_MATCH_PROFILE = {
@@ -266,9 +304,7 @@ def save_match_profile(profile: dict) -> None:
     # free instead of only the one path that remembered to do it - a
     # careers URL for a company no longer tracked is orphaned state nothing
     # else would ever clean up.
-    clean["company_careers_urls"] = {
-        k: v for k, v in clean["company_careers_urls"].items() if k in clean["companies"]
-    }
+    clean["company_careers_urls"] = {k: v for k, v in clean["company_careers_urls"].items() if k in clean["companies"]}
     path = _match_profile_file()
     if path.exists():
         dest = backup_dir()
@@ -357,7 +393,8 @@ def find_record_index(records: list[dict], company: str, title: str = "", link: 
             if r.get("link") == link:
                 return i
     matches = [
-        i for i, r in enumerate(records)
+        i
+        for i, r in enumerate(records)
         if r.get("company", "").strip().lower() == company.strip().lower()
         and (not title or r.get("title", "").strip().lower() == title.strip().lower())
     ]

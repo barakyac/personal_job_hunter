@@ -13,8 +13,9 @@ def _run(args, capsys):
 
 
 def test_adds_a_saved_position(capsys):
-    out = _run(["saved", "--company", "Acme", "--title", "Backend Engineer", "--link", "https://acme.example/1"],
-               capsys)
+    out = _run(
+        ["saved", "--company", "Acme", "--title", "Backend Engineer", "--link", "https://acme.example/1"], capsys
+    )
 
     saved = storage.load_saved()
     assert len(saved) == 1
@@ -36,8 +37,9 @@ def test_skips_a_duplicate_without_force(capsys):
     _run(["saved", "--company", "Acme", "--title", "Backend Engineer", "--link", "https://acme.example/1"], capsys)
     before = storage.load_saved()
 
-    out = _run(["saved", "--company", "Acme", "--title", "Backend Engineer", "--link", "https://acme.example/1"],
-               capsys)
+    out = _run(
+        ["saved", "--company", "Acme", "--title", "Backend Engineer", "--link", "https://acme.example/1"], capsys
+    )
 
     assert storage.load_saved() == before
     assert "Skipped" in out
@@ -46,8 +48,9 @@ def test_skips_a_duplicate_without_force(capsys):
 def test_skips_a_duplicate_already_tracked_in_applied_positions(capsys):
     _run(["applied", "--company", "Acme", "--title", "Backend Engineer", "--link", "https://acme.example/1"], capsys)
 
-    out = _run(["saved", "--company", "Acme", "--title", "Backend Engineer", "--link", "https://acme.example/1"],
-               capsys)
+    out = _run(
+        ["saved", "--company", "Acme", "--title", "Backend Engineer", "--link", "https://acme.example/1"], capsys
+    )
 
     assert storage.load_saved() == []
     assert "Applied Positions" in out

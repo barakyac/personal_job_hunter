@@ -110,7 +110,7 @@ def _render_setup_form() -> None:
             'top to find it - its description reads "View your email messages and '
             'settings").\n'
             "4. **Google Auth Platform → Clients**: create a **Web application** OAuth "
-            "client, and add this exact URI to **both** \"Authorised JavaScript "
+            'client, and add this exact URI to **both** "Authorised JavaScript '
             'origins" and "Authorised redirect URIs":'
         )
         st.code(gmail_client.redirect_uri(), language=None)
@@ -118,12 +118,12 @@ def _render_setup_form() -> None:
             "Then copy the resulting **Client ID** and **Client Secret** into the form "
             "below.\n\n"
             "5. **Google Auth Platform → Audience**: click **Publish app**. Do **not** "
-            'submit for verification - you (and anyone else, up to 100 users total) will '
-            'see Google\'s "Google hasn\'t verified this app" warning the first time you '
-            'connect; click **Advanced → Go to Mail Tracking (unsafe)** to proceed. That\'s '
+            "submit for verification - you (and anyone else, up to 100 users total) will "
+            "see Google's \"Google hasn't verified this app\" warning the first time you "
+            "connect; click **Advanced → Go to Mail Tracking (unsafe)** to proceed. That's "
             "expected for a personal, unverified app. If you'd rather stay in **Testing** "
             "instead of publishing, add each Gmail address that should be able to connect "
-            "under **Test users** on that same Audience page - otherwise \"Connect with "
+            'under **Test users** on that same Audience page - otherwise "Connect with '
             'Google" will fail for everyone.'
         )
 
@@ -192,7 +192,17 @@ def _confirm_disconnect_dialog() -> None:
     with confirm_col:
         if st.button("Disconnect", key="confirm_disconnect_gmail_btn", type="primary"):
             _disconnect_gmail()
-            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY, UNLISTED_ERRORS_KEY):
+            for key in (
+                SCAN_RESULTS_KEY,
+                OPPORTUNITIES_KEY,
+                CONNECTED_EMAIL_KEY,
+                LAST_SYNC_KEY,
+                ANALYSIS_KEY,
+                OPPORTUNITY_ACTIONS_KEY,
+                UNLISTED_KEY,
+                UNLISTED_ACTIONS_KEY,
+                UNLISTED_ERRORS_KEY,
+            ):
                 st.session_state.pop(key, None)
             st.rerun()
     with cancel_col:
@@ -214,7 +224,17 @@ def _confirm_reset_dialog() -> None:
     with confirm_col:
         if st.button("Reset", key="confirm_reset_gmail_btn", type="primary"):
             _reset_gmail_setup()
-            for key in (SCAN_RESULTS_KEY, OPPORTUNITIES_KEY, CONNECTED_EMAIL_KEY, LAST_SYNC_KEY, ANALYSIS_KEY, OPPORTUNITY_ACTIONS_KEY, UNLISTED_KEY, UNLISTED_ACTIONS_KEY, UNLISTED_ERRORS_KEY):
+            for key in (
+                SCAN_RESULTS_KEY,
+                OPPORTUNITIES_KEY,
+                CONNECTED_EMAIL_KEY,
+                LAST_SYNC_KEY,
+                ANALYSIS_KEY,
+                OPPORTUNITY_ACTIONS_KEY,
+                UNLISTED_KEY,
+                UNLISTED_ACTIONS_KEY,
+                UNLISTED_ERRORS_KEY,
+            ):
                 st.session_state.pop(key, None)
             st.rerun()
     with cancel_col:
@@ -396,8 +416,12 @@ def _analyze_company(company: str, messages: list[dict], provider: dict) -> None
     with st.spinner(f"Asking {provider['fast_label']} about {company}..."):
         try:
             suggestion = mail_analysis.analyze_company_mail(
-                company, current_status, messages, applied_on=applied_on,
-                model=provider["fast_model"], provider=provider["module"],
+                company,
+                current_status,
+                messages,
+                applied_on=applied_on,
+                model=provider["fast_model"],
+                provider=provider["module"],
             )
         except llm_errors.LLMError as exc:
             suggestion = {"action": "none", "error": str(exc), "blocking": False}
@@ -433,8 +457,7 @@ def _render_manual_status_control(company: str) -> None:
     index = storage.find_record_index(applied, company)
     if index is None:
         st.caption(
-            "Can't match this to a single application record - update its status on the "
-            "Applications page instead."
+            "Can't match this to a single application record - update its status on the Applications page instead."
         )
         return
 
@@ -554,9 +577,7 @@ def _render_analysis(company: str, key_suffix: str = "panel") -> None:
     for candidate in candidates:
         new_status = candidate["new_status"]
         st.caption(f"**{new_status}**: {candidate.get('reason', '')}")
-        if st.button(
-            f"Set to {new_status}", key=f"approve_status_{company}_{key_suffix}_{new_status}"
-        ):
+        if st.button(f"Set to {new_status}", key=f"approve_status_{company}_{key_suffix}_{new_status}"):
             _approve_candidate(company, new_status, current_status)
     if st.button("Dismiss", key=f"dismiss_status_{company}_{key_suffix}"):
         st.session_state.get(ANALYSIS_KEY, {}).pop(company, None)
@@ -746,7 +767,8 @@ def _add_all_opportunities(opportunities: list[dict], provider: dict) -> None:
     pass, so the user doesn't have to click "Add to Saved Positions" on
     each one individually."""
     pending = [
-        msg for msg in opportunities
+        msg
+        for msg in opportunities
         if st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"])
         not in ("added", "dismissed", "skipped", "invalid")
     ]
@@ -807,10 +829,7 @@ def _render_opportunity(msg: dict, provider: dict) -> None:
         # caption, the exact collapsed-outcome bug this was meant to fix.
         parts = []
         if refine_error:
-            parts.append(
-                "with the email's own fields only - couldn't refine from the posting page "
-                f"({refine_error})"
-            )
+            parts.append(f"with the email's own fields only - couldn't refine from the posting page ({refine_error})")
         if unverified:
             parts.append(f"couldn't verify {', '.join(unverified)} against the source text; worth a second look")
         if parts:
@@ -1009,9 +1028,7 @@ def render() -> None:
     )
 
     applied = storage.load_applied()
-    companies = sorted(
-        {(r.get("company") or "").strip() for r in applied if (r.get("company") or "").strip()}
-    )
+    companies = sorted({(r.get("company") or "").strip() for r in applied if (r.get("company") or "").strip()})
 
     # Auto-scan once per session as soon as Gmail is connected, so results
     # (and any rejection/opportunity/untracked-application alerts) show up
@@ -1031,9 +1048,7 @@ def render() -> None:
         if st.button("Rescan job alerts", key="scan_opportunities_btn"):
             _scan_opportunities(window_days)
     with col3:
-        if st.button(
-            f"Rescan untracked applications ({provider['fast_label']})", key="scan_unlisted_btn"
-        ):
+        if st.button(f"Rescan untracked applications ({provider['fast_label']})", key="scan_unlisted_btn"):
             _scan_unlisted_applications(provider, window_days)
 
     # Rendered after any scan above has had a chance to run this pass, so a
@@ -1064,7 +1079,8 @@ def render() -> None:
         st.error(str(unlisted))
     elif isinstance(unlisted, list):
         pending_unlisted = [
-            item for item in unlisted
+            item
+            for item in unlisted
             if st.session_state.get(UNLISTED_ACTIONS_KEY, {}).get(item["msg"]["id"])
             not in ("added", "dismissed", "skipped", "invalid")
         ]
@@ -1097,13 +1113,13 @@ def render() -> None:
             if c:
                 company_statuses.setdefault(c, []).append(r.get("status") or "Applied")
         final_companies = {
-            c for c, statuses in company_statuses.items()
+            c
+            for c, statuses in company_statuses.items()
             if len(statuses) == 1 and statuses[0] in storage.OUTCOME_STATUSES
         }
 
         analyzable_companies = [
-            c for c in companies
-            if isinstance(results.get(c), list) and results.get(c) and c not in final_companies
+            c for c in companies if isinstance(results.get(c), list) and results.get(c) and c not in final_companies
         ]
         companies_with_mail = sum(1 for c in companies if isinstance(results.get(c), list) and results.get(c))
         st.subheader(f"Application updates ({companies_with_mail})")
@@ -1142,7 +1158,8 @@ def render() -> None:
             st.caption("No new job-alert emails found.")
         else:
             pending_opportunities = [
-                msg for msg in opportunities
+                msg
+                for msg in opportunities
                 if st.session_state.get(OPPORTUNITY_ACTIONS_KEY, {}).get(msg["id"])
                 not in ("added", "dismissed", "skipped", "invalid")
             ]

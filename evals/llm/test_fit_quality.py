@@ -4,6 +4,7 @@ reachable, so they never block CI; run them locally with:
 
     pytest evals/llm -m llm
 """
+
 import socket
 from urllib.parse import urlparse
 
@@ -22,14 +23,13 @@ STRONG_JOB = {
     "company": "Acme",
     "title": "Senior Backend Engineer",
     "notes": "Looking for a senior Python backend engineer with distributed "
-             "systems and Kafka experience to lead a small team.",
+    "systems and Kafka experience to lead a small team.",
 }
 
 WEAK_JOB = {
     "company": "Globex",
     "title": "Junior Frontend Developer",
-    "notes": "Entry-level React developer, 0-1 years of experience, no "
-             "backend work involved.",
+    "notes": "Entry-level React developer, 0-1 years of experience, no backend work involved.",
 }
 
 

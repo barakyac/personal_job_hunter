@@ -20,6 +20,7 @@ operations (save_to_saved_jobs, apply_to_applied_jobs, mark_status_from_
 reality, ...) for those transitions, which this module never calls and
 which never call into this one either.
 """
+
 from typing import Callable
 
 from src import storage
@@ -78,8 +79,12 @@ class JobIngestionService:
         saved = storage.load_saved()
         applied = storage.load_applied()
         counts = {
-            "added": 0, "already_tracked": 0, "filtered": 0, "invalid": 0,
-            "experience_filtered": 0, "experience_unknown": 0,
+            "added": 0,
+            "already_tracked": 0,
+            "filtered": 0,
+            "invalid": 0,
+            "experience_filtered": 0,
+            "experience_unknown": 0,
         }
         added_records = []
         for raw in candidates:
@@ -107,7 +112,12 @@ class JobIngestionService:
         return counts
 
     def ingest_tracked_record(
-        self, candidate: dict, destination: str, build_record: Callable[[dict], dict], *, force: bool = False,
+        self,
+        candidate: dict,
+        destination: str,
+        build_record: Callable[[dict], dict],
+        *,
+        force: bool = False,
     ) -> dict:
         """Add one already-decided record straight to Saved Jobs or
         Applied Positions - the shared duplicate check and append/save

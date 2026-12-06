@@ -12,6 +12,7 @@ exclusion filters (passes_profile_filters, passes_experience_filter) are
 discovery-only - JobIngestionService never applies them to a manual Saved/
 Applied addition.
 """
+
 import datetime as dt
 import re
 
@@ -86,8 +87,8 @@ _HEADING_QUALIFIER_RE = re.compile(
 # experience" wording did, missed both of those common, real phrasings
 # entirely.
 _EXPERIENCE_YEARS_PATTERNS = [
-    re.compile(r"(\d{1,2})\s*\+\s*years?", re.IGNORECASE),           # "5+ years"
-    re.compile(r"\+\s*(\d{1,2})\s*years?", re.IGNORECASE),           # "+5 years" (leading plus)
+    re.compile(r"(\d{1,2})\s*\+\s*years?", re.IGNORECASE),  # "5+ years"
+    re.compile(r"\+\s*(\d{1,2})\s*years?", re.IGNORECASE),  # "+5 years" (leading plus)
     re.compile(r"(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*\+?\s*years?", re.IGNORECASE),
     re.compile(r"(?:minimum(?:\s+of)?|at least|min\.?)\s*(\d{1,2})\s*years?", re.IGNORECASE),
     re.compile(r"(\d{1,2})\s*years?\s+of\s+(?:\w+\s+){0,3}experience\b", re.IGNORECASE),
@@ -119,7 +120,9 @@ class JobValidator:
         if not isinstance(candidate, dict):
             return "invalid"
         has_company = bool(to_text(candidate.get("company")).strip())
-        has_identity_field = bool(to_text(candidate.get("title")).strip()) or bool(to_text(candidate.get("link")).strip())
+        has_identity_field = bool(to_text(candidate.get("title")).strip()) or bool(
+            to_text(candidate.get("link")).strip()
+        )
         if not has_company or not has_identity_field:
             return "invalid"
         return None
@@ -258,15 +261,15 @@ class JobValidator:
             kept, cursor = [], 0
             for i, heading in enumerate(headings):
                 line_start = description.rfind("\n", 0, heading.start()) + 1
-                if _HEADING_QUALIFIER_RE.search(description[line_start:heading.start()]):
+                if _HEADING_QUALIFIER_RE.search(description[line_start : heading.start()]):
                     section_end = headings[i + 1].start() if i + 1 < len(headings) else len(description)
-                    kept.append(description[cursor:heading.start()])
+                    kept.append(description[cursor : heading.start()])
                     cursor = section_end
             kept.append(description[cursor:])
             description = "".join(kept)
             remaining_heading = _REQUIREMENTS_HEADING_RE.search(description)
             if remaining_heading:
-                description = description[remaining_heading.start():]
+                description = description[remaining_heading.start() :]
         best_years, best_pos, offset = None, None, 0
         for sentence in _SENTENCE_SPLIT_RE.split(description):
             sentence_start = offset
@@ -274,12 +277,10 @@ class JobValidator:
             clause_spans = self._clause_spans(sentence)
             for pattern in _EXPERIENCE_YEARS_PATTERNS:
                 for m in pattern.finditer(sentence):
-                    clause_start, clause_end = next(
-                        (s, e) for s, e in clause_spans if s <= m.start() < e
-                    )
+                    clause_start, clause_end = next((s, e) for s, e in clause_spans if s <= m.start() < e)
                     if _EXPERIENCE_PREFERENCE_MARKERS_RE.search(sentence[clause_start:clause_end]):
                         continue
-                    window = sentence[max(0, m.start() - 60):m.end() + 20]
+                    window = sentence[max(0, m.start() - 60) : m.end() + 20]
                     if _EXPERIENCE_TECH_SCOPE_MARKERS_RE.search(window):
                         continue
                     absolute_pos = sentence_start + m.start()

@@ -14,6 +14,7 @@ fetch with a bot-check response - fetch_posting_text() then returns "":
     python tools/description_extractor.py set saved --company Acme \
         --title "Backend Engineer" --description "Full job description..."
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -75,7 +76,8 @@ def main() -> None:
     scan_parser = sub.add_parser("scan", help="Try fetching descriptions automatically; list what's left")
     scan_parser.add_argument("kind", choices=["saved", "applied"])
     scan_parser.add_argument(
-        "--all", action="store_true",
+        "--all",
+        action="store_true",
         help="include closed postings too (saved only; default is open-for-applications only)",
     )
 

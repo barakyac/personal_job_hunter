@@ -16,10 +16,7 @@ def _unverified_fields_warning(fields: dict) -> str:
     unverified = fields.get("unverified")
     if not unverified:
         return ""
-    return (
-        f"Couldn't verify {', '.join(unverified)} against the posting text - "
-        "worth a second look before applying."
-    )
+    return f"Couldn't verify {', '.join(unverified)} against the posting text - worth a second look before applying."
 
 
 def _fit_score_sort_key(record: dict) -> float:
@@ -49,9 +46,7 @@ def _find_record(record: dict) -> tuple[list[dict], int | None]:
     captured when the page was rendered (another row's action, or a
     concurrent edit, may have already changed indices)."""
     records = storage.load_saved()
-    idx = storage.find_record_index(
-        records, record.get("company", ""), record.get("title", ""), record.get("link", "")
-    )
+    idx = storage.find_record_index(records, record.get("company", ""), record.get("title", ""), record.get("link", ""))
     return records, idx
 
 
@@ -83,7 +78,9 @@ def _analyze_one(record: dict, provider: dict) -> None:
         return
     try:
         with st.spinner(f"Analyzing {record.get('company', '?')}..."):
-            result = fit_analysis.analyze(resume_text, records[idx], model=provider["model"], provider=provider["module"])
+            result = fit_analysis.analyze(
+                resume_text, records[idx], model=provider["model"], provider=provider["module"]
+            )
     except llm_errors.LLMError as exc:
         st.error(str(exc))
         return
@@ -125,11 +122,17 @@ def _edit_saved_dialog(record: dict, row_key: str) -> None:
         if idx is None:
             st.error("Couldn't find this position anymore - it may have changed.")
             return
-        records[idx].update({
-            "company": company.strip(), "title": title.strip(), "link": link.strip(),
-            "location": location.strip(), "salary": salary.strip(),
-            "notes": notes, "description": description,
-        })
+        records[idx].update(
+            {
+                "company": company.strip(),
+                "title": title.strip(),
+                "link": link.strip(),
+                "location": location.strip(),
+                "salary": salary.strip(),
+                "notes": notes,
+                "description": description,
+            }
+        )
         storage.save_saved(records)
         st.success("Saved.")
         st.rerun()
@@ -137,7 +140,9 @@ def _edit_saved_dialog(record: dict, row_key: str) -> None:
 
 @st.dialog("Remove this saved position?")
 def _confirm_remove_dialog(record: dict, row_key: str) -> None:
-    st.write(f"This permanently removes **{record.get('company') or 'Unknown company'} - {record.get('title') or 'Untitled'}** from Saved Positions.")
+    st.write(
+        f"This permanently removes **{record.get('company') or 'Unknown company'} - {record.get('title') or 'Untitled'}** from Saved Positions."
+    )
     confirm_col, cancel_col = st.columns(2)
     with confirm_col:
         if st.button("Remove", key=f"confirm_remove_saved_{row_key}", type="primary"):
@@ -214,9 +219,7 @@ def _render_add_job_popover(provider: dict) -> None:
                                     "Try pasting the job description yourself."
                                 )
                             else:
-                                st.info(
-                                    f"{fields['company'] or 'This position'} is already tracked - not added again."
-                                )
+                                st.info(f"{fields['company'] or 'This position'} is already tracked - not added again.")
                         else:
                             st.session_state["paste_popover_version"] = paste_version + 1
                             st.success(f"Added {fields['company'] or 'position'} to Saved Positions.")
@@ -259,9 +262,7 @@ def _render_row(record: dict, row_key: str, provider: dict) -> None:
     closed = posting_status == storage.POSTING_STATUS_CLOSED
 
     with st.container(border=True):
-        info_col, fit_col, applied_col, analyze_col, open_col, more_col = st.columns(
-            [3, 1.4, 1.1, 1.1, 0.9, 0.5]
-        )
+        info_col, fit_col, applied_col, analyze_col, open_col, more_col = st.columns([3, 1.4, 1.1, 1.1, 0.9, 0.5])
         with info_col:
             st.markdown(
                 layout.company_mark(record.get("company", ""))
@@ -348,13 +349,10 @@ def render() -> None:
     visible = [r for r in saved if not (hide_closed and r.get("posting_status") == storage.POSTING_STATUS_CLOSED)]
     if search.strip():
         q = search.strip().lower()
-        visible = [
-            r for r in visible
-            if q in (r.get("company") or "").lower() or q in (r.get("title") or "").lower()
-        ]
+        visible = [r for r in visible if q in (r.get("company") or "").lower() or q in (r.get("title") or "").lower()]
 
     if not saved:
-        st.info("Nothing saved yet - add one with \"Add job\" above.")
+        st.info('Nothing saved yet - add one with "Add job" above.')
     elif not visible:
         st.caption("No saved positions match the current filters.")
     else:
@@ -377,7 +375,9 @@ def render() -> None:
                 "location": st.column_config.TextColumn("Location"),
                 "salary": st.column_config.TextColumn("Salary"),
                 "posting_status": st.column_config.SelectboxColumn(
-                    "Status", options=storage.POSTING_STATUS_OPTIONS, default=storage.POSTING_STATUS_OPEN,
+                    "Status",
+                    options=storage.POSTING_STATUS_OPTIONS,
+                    default=storage.POSTING_STATUS_OPEN,
                     required=True,
                 ),
                 "posting_checked_at": st.column_config.DateColumn("Status Checked"),
@@ -407,7 +407,8 @@ def _run_bulk_fit_analysis(provider: dict) -> None:
     records = storage.load_saved()
     resume_text = storage.load_resume()
     targets = [
-        i for i, r in enumerate(records)
+        i
+        for i, r in enumerate(records)
         if r.get("fit_score") in (None, "")
         and r.get("posting_status", storage.POSTING_STATUS_OPEN) != storage.POSTING_STATUS_CLOSED
     ]

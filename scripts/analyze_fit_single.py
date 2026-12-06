@@ -11,6 +11,7 @@ that text to a file:
 If --posting-text-file is omitted, falls back to fetching the record's link
 with a plain HTTP GET (works for simple sites, not JS-heavy or login-gated ones).
 """
+
 import argparse
 import sys
 from pathlib import Path

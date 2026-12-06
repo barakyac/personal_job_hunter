@@ -8,6 +8,7 @@ data/match_profile.json for this.
     python scripts/set_company_careers_url.py --company "Acme Corp" \
         --url https://boards.greenhouse.io/acme
 """
+
 import argparse
 import sys
 from pathlib import Path

@@ -44,8 +44,7 @@ def build_prompt(company: str, messages: list[dict]) -> str:
     see analyze_company_mail for why the model is kept out of that
     comparison entirely."""
     mail_lines = "\n\n".join(
-        f"Subject: {m['subject']}\nFrom: {m['sender']}\nDate: {m['date']}\nSnippet: {m['snippet']}"
-        for m in messages
+        f"Subject: {m['subject']}\nFrom: {m['sender']}\nDate: {m['date']}\nSnippet: {m['snippet']}" for m in messages
     )
     status_lines = "\n".join(f"- {s}: {STATUS_DEFINITIONS[s]}" for s in STATUS_OPTIONS)
     return f"""Company: {company}
@@ -150,7 +149,7 @@ def analyze_company_mail(
     if current_status not in storage.OUTCOME_STATUSES:
         rejection_msg = next((m for m in messages if m.get("looks_like_rejection")), None)
         if rejection_msg:
-            reason = f"This email looks like a rejection: \"{rejection_msg['subject']}\""
+            reason = f'This email looks like a rejection: "{rejection_msg["subject"]}"'
             return {
                 "action": "update_status",
                 "new_status": "Rejected",

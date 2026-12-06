@@ -15,6 +15,7 @@ This module must never import job_ingestion_services, a UI module, or an
 external API client - job_ingestion_services depends on this one, never
 the other way around.
 """
+
 from src import storage
 
 

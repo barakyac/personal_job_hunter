@@ -94,9 +94,7 @@ def render_picker(key: str) -> dict:
                 placeholder=f"Paste your {provider_name} API key",
                 key=f"{key}_api_key_input_{env_var}",
             )
-            submitted = st.form_submit_button(
-                f"Save {provider_name} key", key=f"{key}_api_key_submit_{env_var}"
-            )
+            submitted = st.form_submit_button(f"Save {provider_name} key", key=f"{key}_api_key_submit_{env_var}")
             if submitted and key_value.strip():
                 _save_api_key(env_var, key_value.strip())
                 st.rerun()

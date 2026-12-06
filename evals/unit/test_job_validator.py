@@ -6,6 +6,7 @@ validator = JobValidator()
 
 # --- validate_match_candidate -----------------------------------------------
 
+
 def test_validate_match_candidate_requires_company_and_title_or_link():
     assert validator.validate_match_candidate({"company": "Acme", "title": "Engineer"}) is None
     assert validator.validate_match_candidate({"company": "Acme", "link": "https://x"}) is None
@@ -15,6 +16,7 @@ def test_validate_match_candidate_requires_company_and_title_or_link():
 
 
 # --- build_matched_record ---------------------------------------------------
+
 
 def test_build_matched_record_stamps_unknown_for_an_unverified_source():
     record = validator.build_matched_record({"company": "Acme", "title": "Engineer"}, "Google Jobs")
@@ -29,9 +31,7 @@ def test_build_matched_record_never_infers_open_from_source_alone():
     # automatic Open default on the theory that the find-matching-jobs
     # skill always checks first - but the candidate itself carried no
     # proof that happened, so a source label alone must never imply Open.
-    record = validator.build_matched_record(
-        {"company": "Acme", "title": "Engineer"}, storage.MATCH_SOURCE_LINKEDIN
-    )
+    record = validator.build_matched_record({"company": "Acme", "title": "Engineer"}, storage.MATCH_SOURCE_LINKEDIN)
     assert record["posting_status"] == storage.POSTING_STATUS_UNKNOWN
     assert not record["posting_checked_at"]
 
@@ -40,8 +40,12 @@ def test_build_matched_record_respects_an_explicit_open_confirmation():
     # The skill, having actually checked the posting, sets posting_status/
     # posting_checked_at directly on the candidate - that's what's kept.
     record = validator.build_matched_record(
-        {"company": "Acme", "title": "Engineer", "posting_status": storage.POSTING_STATUS_OPEN,
-         "posting_checked_at": "2026-11-26"},
+        {
+            "company": "Acme",
+            "title": "Engineer",
+            "posting_status": storage.POSTING_STATUS_OPEN,
+            "posting_checked_at": "2026-11-26",
+        },
         storage.MATCH_SOURCE_LINKEDIN,
     )
     assert record["posting_status"] == storage.POSTING_STATUS_OPEN
@@ -58,6 +62,7 @@ def test_build_matched_record_never_overrides_an_explicit_posting_status():
 
 # --- passes_profile_filters / passes_experience_filter ----------------------
 
+
 def test_passes_profile_filters_excludes_by_title_only():
     profile = {"exclude_keywords": ["senior"]}
     assert validator.passes_profile_filters({"title": "Senior Backend Engineer"}, profile) is False
@@ -66,6 +71,7 @@ def test_passes_profile_filters_excludes_by_title_only():
 
 # --- validate_destination_candidate (Saved Jobs / Applied Positions) -------
 
+
 def test_validate_destination_candidate_requires_only_a_company():
     assert validator.validate_destination_candidate({"company": "Acme"}) is None
     assert validator.validate_destination_candidate({"title": "Engineer", "link": "https://x"}) == "invalid"
@@ -73,6 +79,7 @@ def test_validate_destination_candidate_requires_only_a_company():
 
 
 # --- build_saved_record ------------------------------------------------------
+
 
 def test_build_saved_record_defaults_posting_status_unknown_and_todays_date():
     record = validator.build_saved_record({"company": "Acme"})
@@ -98,16 +105,30 @@ def test_build_saved_record_respects_an_explicit_open_confirmation():
 
 
 def test_build_saved_record_keeps_caller_supplied_fields():
-    record = validator.build_saved_record({
-        "company": "Acme", "title": "Engineer", "link": "https://acme.example/1",
-        "location": "Remote", "salary": "100k", "notes": "Referral", "description": "Full text",
-        "date_saved": "2026-01-02", "posting_checked_at": "2026-01-01",
-    })
+    record = validator.build_saved_record(
+        {
+            "company": "Acme",
+            "title": "Engineer",
+            "link": "https://acme.example/1",
+            "location": "Remote",
+            "salary": "100k",
+            "notes": "Referral",
+            "description": "Full text",
+            "date_saved": "2026-01-02",
+            "posting_checked_at": "2026-01-01",
+        }
+    )
     assert record == {
-        "company": "Acme", "title": "Engineer", "link": "https://acme.example/1",
-        "location": "Remote", "salary": "100k", "posting_status": storage.POSTING_STATUS_UNKNOWN,
+        "company": "Acme",
+        "title": "Engineer",
+        "link": "https://acme.example/1",
+        "location": "Remote",
+        "salary": "100k",
+        "posting_status": storage.POSTING_STATUS_UNKNOWN,
         "posting_checked_at": "2026-01-01",
-        "date_saved": "2026-01-02", "notes": "Referral", "description": "Full text",
+        "date_saved": "2026-01-02",
+        "notes": "Referral",
+        "description": "Full text",
     }
 
 
@@ -117,6 +138,7 @@ def test_build_saved_record_defaults_posting_checked_at_to_empty():
 
 
 # --- malformed input is "invalid", never a crash ---------------------------
+
 
 def test_validate_match_candidate_treats_a_non_string_company_as_missing():
     assert validator.validate_match_candidate({"company": 123, "title": "Engineer"}) == "invalid"
@@ -161,9 +183,7 @@ def test_build_matched_record_keeps_a_numeric_fit_score():
     # Also guards the loop's own fit_score/required_years_min exclusion:
     # if a future change let to_text() run over every column instead,
     # to_text(8) would silently zero out a real numeric fit score.
-    record = validator.build_matched_record(
-        {"company": "Acme", "title": "Engineer", "fit_score": 8}, "src"
-    )
+    record = validator.build_matched_record({"company": "Acme", "title": "Engineer", "fit_score": 8}, "src")
     assert record["fit_score"] == 8
 
 
@@ -186,9 +206,7 @@ def test_build_matched_record_discards_a_malformed_required_years_min():
 
 
 def test_build_matched_record_keeps_a_numeric_required_years_min():
-    record = validator.build_matched_record(
-        {"company": "Acme", "title": "Engineer", "required_years_min": 5}, "src"
-    )
+    record = validator.build_matched_record({"company": "Acme", "title": "Engineer", "required_years_min": 5}, "src")
     assert record["required_years_min"] == 5
 
 
@@ -241,6 +259,7 @@ def test_passes_experience_filter_does_not_crash_on_a_malformed_description():
 
 # --- build_applied_record ----------------------------------------------------
 
+
 def test_build_applied_record_defaults_status_applied_and_todays_date():
     record = validator.build_applied_record({"company": "Acme"})
     assert record["status"] == "Applied"
@@ -251,9 +270,14 @@ def test_build_applied_record_defaults_status_applied_and_todays_date():
 
 
 def test_build_applied_record_keeps_caller_supplied_status_and_dates():
-    record = validator.build_applied_record({
-        "company": "Acme", "status": "First Call", "date_saved": "2026-01-01", "date_applied": "2026-01-02",
-    })
+    record = validator.build_applied_record(
+        {
+            "company": "Acme",
+            "status": "First Call",
+            "date_saved": "2026-01-01",
+            "date_applied": "2026-01-02",
+        }
+    )
     assert record["status"] == "First Call"
     assert record["date_saved"] == "2026-01-01"
     assert record["date_applied"] == "2026-01-02"

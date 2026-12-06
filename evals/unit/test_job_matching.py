@@ -8,19 +8,28 @@ from src import fit_analysis, gmail_client, job_extract, job_matching, job_searc
 
 
 def _job(**overrides):
-    base = {"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1",
-            "location": "Tel Aviv", "description": "Python, Azure, distributed systems"}
+    base = {
+        "company": "Acme",
+        "title": "Backend Engineer",
+        "link": "https://acme.example/jobs/1",
+        "location": "Tel Aviv",
+        "description": "Python, Azure, distributed systems",
+    }
     return {**base, **overrides}
 
 
 # --- canonical_link --------------------------------------------------------
 
-@pytest.mark.parametrize("link", [
-    "https://www.linkedin.com/jobs/view/4012345678/",
-    "https://www.linkedin.com/comm/jobs/view/4012345678?trackingId=abc&refId=xyz",
-    "https://il.linkedin.com/jobs/view/backend-engineer-at-acme-4012345678",
-    "https://www.linkedin.com/jobs/collections/recommended/?currentJobId=4012345678",
-])
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://www.linkedin.com/jobs/view/4012345678/",
+        "https://www.linkedin.com/comm/jobs/view/4012345678?trackingId=abc&refId=xyz",
+        "https://il.linkedin.com/jobs/view/backend-engineer-at-acme-4012345678",
+        "https://www.linkedin.com/jobs/collections/recommended/?currentJobId=4012345678",
+    ],
+)
 def test_linkedin_link_shapes_collapse_to_one(link):
     assert job_matching.canonical_link(link) == "https://www.linkedin.com/jobs/view/4012345678/"
 
@@ -37,31 +46,35 @@ def test_empty_link_stays_empty():
 
 # --- extract_required_years / passes_experience_filter ---------------------
 
-@pytest.mark.parametrize("description,expected", [
-    ("Looking for someone with 3+ years of backend experience.", 3),
-    ("We'd like 3-5 years of relevant experience.", 3),
-    ("3 to 5 years of relevant experience.", 3),
-    ("4-6 years in a similar role.", 4),
-    ("6+ years of hands-on backend work.", 6),
-    ("2+ years of backend development.", 2),
-    ("7+ years of backend development.", 7),
-    ("At least 5 years of professional experience.", 5),
-    ("Minimum of 5 years professional experience.", 5),
-    # Real posting (Melio): leading-plus form - the "+" comes before the
-    # digit, not after. A real regex gap this run caught: the original
-    # patterns only recognized "5+ years", not "+5 years".
-    ("+5 years of professional experience as a software engineer.", 5),
-    ("5 years of experience in software development.", 5),
-    # Regression guard: the plain-number pattern required "years of
-    # experience" verbatim, with nothing between "of" and "experience" -
-    # missing both of these common, real phrasings entirely (reported as
-    # "unknown" and excluded whenever an experience filter was active).
-    ("3 years of backend development experience.", 3),
-    ("4 years of professional experience.", 4),
-    ("", None),
-    (None, None),
-    ("A great team and a ping pong table.", None),
-])
+
+@pytest.mark.parametrize(
+    "description,expected",
+    [
+        ("Looking for someone with 3+ years of backend experience.", 3),
+        ("We'd like 3-5 years of relevant experience.", 3),
+        ("3 to 5 years of relevant experience.", 3),
+        ("4-6 years in a similar role.", 4),
+        ("6+ years of hands-on backend work.", 6),
+        ("2+ years of backend development.", 2),
+        ("7+ years of backend development.", 7),
+        ("At least 5 years of professional experience.", 5),
+        ("Minimum of 5 years professional experience.", 5),
+        # Real posting (Melio): leading-plus form - the "+" comes before the
+        # digit, not after. A real regex gap this run caught: the original
+        # patterns only recognized "5+ years", not "+5 years".
+        ("+5 years of professional experience as a software engineer.", 5),
+        ("5 years of experience in software development.", 5),
+        # Regression guard: the plain-number pattern required "years of
+        # experience" verbatim, with nothing between "of" and "experience" -
+        # missing both of these common, real phrasings entirely (reported as
+        # "unknown" and excluded whenever an experience filter was active).
+        ("3 years of backend development experience.", 3),
+        ("4 years of professional experience.", 4),
+        ("", None),
+        (None, None),
+        ("A great team and a ping pong table.", None),
+    ],
+)
 def test_extract_required_years_basic_shapes(description, expected):
     assert job_matching.extract_required_years(description) == expected
 
@@ -79,8 +92,10 @@ def test_extract_required_years_falls_back_to_a_required_mention_elsewhere():
 def test_extract_required_years_prefers_overall_over_tech_specific_in_same_sentence():
     # Real example (LSports posting): the headline figure is about the role
     # as a whole; the second figure is scoped to one named technology.
-    text = ("Seasoned Developer: 6+ years of software development experience, "
-            "with at least 5+ years focused on .NET Core/C#.")
+    text = (
+        "Seasoned Developer: 6+ years of software development experience, "
+        "with at least 5+ years focused on .NET Core/C#."
+    )
     assert job_matching.extract_required_years(text) == 6
 
 
@@ -104,20 +119,23 @@ def test_extract_required_years_reads_a_bulleted_requirement_despite_a_later_adv
     assert job_matching.extract_required_years(text) == 4
 
 
-@pytest.mark.parametrize("description,expected", [
-    # Regression test: "experience with/in/using <Capitalized word>" used
-    # to also count as tech-scoped, but whether the window around the
-    # match reached that capitalized word depended on which of
-    # _EXPERIENCE_YEARS_PATTERNS matched (one ends right after "years", the
-    # other after "experience") - these two differently-phrased postings
-    # used to disagree even though they ask for the same thing.
-    ("5+ years of experience with Python.", 5),
-    ("5 years of experience with Python.", 5),
-    # Capitalization is not a reliable signal that a phrase names a
-    # specific technology - an ordinary Title Case phrase at the start of
-    # a noun phrase used to be mistaken for one and silently dropped.
-    ("3+ years of experience in Backend development.", 3),
-])
+@pytest.mark.parametrize(
+    "description,expected",
+    [
+        # Regression test: "experience with/in/using <Capitalized word>" used
+        # to also count as tech-scoped, but whether the window around the
+        # match reached that capitalized word depended on which of
+        # _EXPERIENCE_YEARS_PATTERNS matched (one ends right after "years", the
+        # other after "experience") - these two differently-phrased postings
+        # used to disagree even though they ask for the same thing.
+        ("5+ years of experience with Python.", 5),
+        ("5 years of experience with Python.", 5),
+        # Capitalization is not a reliable signal that a phrase names a
+        # specific technology - an ordinary Title Case phrase at the start of
+        # a noun phrase used to be mistaken for one and silently dropped.
+        ("3+ years of experience in Backend development.", 3),
+    ],
+)
 def test_extract_required_years_does_not_treat_a_capitalized_word_as_tech_scoped(description, expected):
     assert job_matching.extract_required_years(description) == expected
 
@@ -159,16 +177,19 @@ def test_extract_required_years_has_no_heading_to_skip_past_when_none_is_present
     assert job_matching.extract_required_years(text) == 6
 
 
-@pytest.mark.parametrize("text,expected", [
-    # Regression guard: the requirements-heading fix above initially cut
-    # the text at ANY "requirements:"/"qualifications:" heading, including
-    # one introducing an optional/extra section rather than the posting's
-    # actual ask - throwing away the real, earlier figure in favor of a
-    # merely-preferred one from inside the skipped section.
-    ("We need 5+ years of backend experience. Preferred qualifications: 2+ years of Kubernetes.", 5),
-    ("You have 7+ years in Python.\nNice-to-have qualifications: 1+ years Go.", 7),
-    ("Must have 6+ years of experience in data.\nBonus qualifications: 2+ years Rust.", 6),
-])
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        # Regression guard: the requirements-heading fix above initially cut
+        # the text at ANY "requirements:"/"qualifications:" heading, including
+        # one introducing an optional/extra section rather than the posting's
+        # actual ask - throwing away the real, earlier figure in favor of a
+        # merely-preferred one from inside the skipped section.
+        ("We need 5+ years of backend experience. Preferred qualifications: 2+ years of Kubernetes.", 5),
+        ("You have 7+ years in Python.\nNice-to-have qualifications: 1+ years Go.", 7),
+        ("Must have 6+ years of experience in data.\nBonus qualifications: 2+ years Rust.", 6),
+    ],
+)
 def test_extract_required_years_does_not_cut_at_a_preferred_or_bonus_qualified_heading(text, expected):
     assert job_matching.extract_required_years(text) == expected
 
@@ -214,14 +235,17 @@ def test_passes_experience_filter_always_true_when_no_bounds_set():
     assert job_matching.passes_experience_filter(candidate, _profile()) == (True, None, "")
 
 
-@pytest.mark.parametrize("description,expected_years,expected_pass", [
-    ("3+ years of experience.", 3, True),
-    ("3-5 years of experience.", 3, True),
-    ("4-6 years of experience.", 4, True),
-    ("6+ years of experience.", 6, True),
-    ("2+ years of experience.", 2, False),
-    ("7+ years of experience.", 7, False),
-])
+@pytest.mark.parametrize(
+    "description,expected_years,expected_pass",
+    [
+        ("3+ years of experience.", 3, True),
+        ("3-5 years of experience.", 3, True),
+        ("4-6 years of experience.", 4, True),
+        ("6+ years of experience.", 6, True),
+        ("2+ years of experience.", 2, False),
+        ("7+ years of experience.", 7, False),
+    ],
+)
 def test_passes_experience_filter_inclusive_bounds(description, expected_years, expected_pass):
     profile = _profile(min_experience_years=3, max_experience_years=6)
     passes, years, reason = job_matching.passes_experience_filter({"description": description}, profile)
@@ -284,7 +308,8 @@ def test_add_candidates_applies_the_experience_filter_and_stamps_required_years(
             _job(company="Out", link="b", description="2+ years of backend experience."),
             _job(company="Unclear", link="c", description="Great ping pong table."),
         ],
-        "src", profile,
+        "src",
+        profile,
     )
     assert counts["added"] == 1
     assert counts["experience_filtered"] == 1
@@ -295,7 +320,9 @@ def test_add_candidates_applies_the_experience_filter_and_stamps_required_years(
 
 def test_add_candidates_skips_experience_filter_entirely_when_not_configured():
     counts = job_matching.add_candidates(
-        [_job(description="2+ years of backend experience.")], "src", storage.DEFAULT_MATCH_PROFILE,
+        [_job(description="2+ years of backend experience.")],
+        "src",
+        storage.DEFAULT_MATCH_PROFILE,
     )
     assert counts["added"] == 1
     assert counts["experience_filtered"] == 0 and counts["experience_unknown"] == 0
@@ -304,10 +331,15 @@ def test_add_candidates_skips_experience_filter_entirely_when_not_configured():
 
 # --- match profile: experience bounds persistence ---------------------------
 
+
 def test_match_profile_experience_bounds_roundtrip():
-    storage.save_match_profile({
-        "titles": ["Backend Engineer"], "min_experience_years": 3, "max_experience_years": 6,
-    })
+    storage.save_match_profile(
+        {
+            "titles": ["Backend Engineer"],
+            "min_experience_years": 3,
+            "max_experience_years": 6,
+        }
+    )
     loaded = storage.load_match_profile()
     assert loaded["min_experience_years"] == 3
     assert loaded["max_experience_years"] == 6
@@ -337,6 +369,7 @@ def test_match_profile_min_fit_score_defaults_to_no_limit():
 
 # --- add_candidates --------------------------------------------------------
 
+
 def test_add_candidates_appends_new_with_defaults():
     # No resume is configured in this test, so the auto-score pass that
     # add_candidates now runs on every newly added, not-yet-scored match
@@ -346,8 +379,12 @@ def test_add_candidates_appends_new_with_defaults():
     # open_from_source_alone below.
     counts = job_matching.add_candidates([_job()], storage.MATCH_SOURCE_GOOGLE)
     assert counts == {
-        "added": 1, "already_tracked": 0, "filtered": 0, "invalid": 0,
-        "experience_filtered": 0, "experience_unknown": 0,
+        "added": 1,
+        "already_tracked": 0,
+        "filtered": 0,
+        "invalid": 0,
+        "experience_filtered": 0,
+        "experience_unknown": 0,
         "score_errors": ["Add your resume on the Profile page first - fit is scored against it."],
     }
     [record] = storage.load_matched()
@@ -402,7 +439,9 @@ def test_add_candidates_leaves_an_explicit_posting_status_alone():
 def test_add_candidates_auto_scores_new_matches_against_the_resume(monkeypatch):
     storage.save_resume("Experienced backend engineer.")
     monkeypatch.setattr(
-        fit_analysis, "analyze", lambda resume, job, model=None, provider=None: {"fit_score": 8, "fit_notes": "Great fit."}
+        fit_analysis,
+        "analyze",
+        lambda resume, job, model=None, provider=None: {"fit_score": 8, "fit_notes": "Great fit."},
     )
     counts = job_matching.add_candidates([_job()], "src")
     assert counts["score_errors"] == []
@@ -415,7 +454,8 @@ def test_add_candidates_does_not_rescore_a_candidate_that_already_has_a_fit_scor
     storage.save_resume("Experienced backend engineer.")
     analyze_calls = []
     monkeypatch.setattr(
-        fit_analysis, "analyze",
+        fit_analysis,
+        "analyze",
         lambda resume, job, model=None, provider=None: analyze_calls.append(job) or {"fit_score": 1, "fit_notes": "x"},
     )
     job_matching.add_candidates([_job(fit_score=9, fit_notes="pre-scored")], "src")
@@ -475,7 +515,8 @@ def test_exclude_keywords_filter_title_only():
     profile = {**storage.DEFAULT_MATCH_PROFILE, "exclude_keywords": ["Frontend"]}
     counts = job_matching.add_candidates(
         [_job(title="Frontend Engineer", link="a"), _job(company="C", link="c")],
-        "src", profile,
+        "src",
+        profile,
     )
     assert counts["filtered"] == 1 and counts["added"] == 1
 
@@ -487,11 +528,21 @@ def test_exclude_keywords_do_not_match_an_incidental_description_mention():
     # a team-lead position. See job_matching.passes_profile_filters.
     profile = {**storage.DEFAULT_MATCH_PROFILE, "exclude_keywords": ["Senior", "Team Lead"]}
     counts = job_matching.add_candidates(
-        [_job(title="Backend Engineer", link="a",
-              description="Take ownership of tasks, with guidance from the Team Lead."),
-         _job(company="B", title="Backend Engineer", link="b",
-              description="Mentor Jr engineers as a Senior member of the team.")],
-        "src", profile,
+        [
+            _job(
+                title="Backend Engineer",
+                link="a",
+                description="Take ownership of tasks, with guidance from the Team Lead.",
+            ),
+            _job(
+                company="B",
+                title="Backend Engineer",
+                link="b",
+                description="Mentor Jr engineers as a Senior member of the team.",
+            ),
+        ],
+        "src",
+        profile,
     )
     assert counts["filtered"] == 0 and counts["added"] == 2
 
@@ -515,10 +566,17 @@ def test_candidate_with_only_a_company_is_invalid():
 
 # --- save / status ---------------------------------------------------------
 
+
 def test_save_to_saved_jobs_copies_and_marks_saved():
     job_matching.add_candidates(
-        [_job(fit_score=8, fit_notes="good", source_detail="LinkedIn: picks",
-              posting_status=storage.POSTING_STATUS_OPEN)],
+        [
+            _job(
+                fit_score=8,
+                fit_notes="good",
+                source_detail="LinkedIn: picks",
+                posting_status=storage.POSTING_STATUS_OPEN,
+            )
+        ],
         storage.MATCH_SOURCE_LINKEDIN,
     )
     assert job_matching.save_to_saved_jobs(_job()) is True
@@ -550,8 +608,12 @@ def test_save_to_saved_jobs_forced_refuses_an_already_saved_job_too():
     # same bucket a posting is already in is never meaningful for this
     # function - see its own docstring.
     job_matching.add_candidates([_job()], "src")
-    existing = {"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1",
-                "notes": "Recruiter: Jane"}
+    existing = {
+        "company": "Acme",
+        "title": "Backend Engineer",
+        "link": "https://acme.example/jobs/1",
+        "notes": "Recruiter: Jane",
+    }
     storage.save_saved([existing])
     assert job_matching.save_to_saved_jobs(_job(), force=True) is False
     assert storage.load_saved() == [existing]
@@ -581,6 +643,7 @@ def test_apply_to_applied_jobs_does_not_duplicate_an_existing_applied_job():
 
 # --- find_record -------------------------------------------------------------
 
+
 def test_find_record_matches_by_canonically_equal_link():
     storage.save_applied([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
     idx = job_matching.find_record(
@@ -590,10 +653,12 @@ def test_find_record_matches_by_canonically_equal_link():
 
 
 def test_find_record_does_not_fall_back_to_company_when_a_link_matches_nothing():
-    storage.save_applied([
-        {"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"},
-        {"company": "Acme", "title": "Data Engineer", "link": "https://acme.example/jobs/2"},
-    ])
+    storage.save_applied(
+        [
+            {"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"},
+            {"company": "Acme", "title": "Data Engineer", "link": "https://acme.example/jobs/2"},
+        ]
+    )
     assert job_matching.find_record(storage.load_applied(), "Acme", link="https://acme.example/jobs/999") is None
 
 
@@ -604,10 +669,18 @@ def test_find_record_falls_back_to_company_and_title_when_no_link_given():
 
 # --- set_application_status --------------------------------------------------
 
+
 def test_set_application_status_updates_an_already_applied_record():
-    storage.save_applied([{
-        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1", "status": "Applied",
-    }])
+    storage.save_applied(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "link": "https://acme.example/jobs/1",
+                "status": "Applied",
+            }
+        ]
+    )
     assert job_matching.set_application_status("Acme", "First Call", title="Backend Engineer") is True
     [record] = storage.load_applied()
     assert record["status"] == "First Call"
@@ -615,9 +688,16 @@ def test_set_application_status_updates_an_already_applied_record():
 
 
 def test_set_application_status_records_rejected_from_stage():
-    storage.save_applied([{
-        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1", "status": "Interview",
-    }])
+    storage.save_applied(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "link": "https://acme.example/jobs/1",
+                "status": "Interview",
+            }
+        ]
+    )
     assert job_matching.set_application_status("Acme", "Rejected", title="Backend Engineer") is True
     [record] = storage.load_applied()
     assert record["status"] == "Rejected"
@@ -628,9 +708,15 @@ def test_set_application_status_reapplying_the_same_status_does_not_corrupt_reje
     # Regression guard: re-running with "Rejected" a second time (e.g. the
     # script run twice by mistake for the same rejection email) must be a
     # no-op, not overwrite rejected_from_stage with "Rejected" itself.
-    storage.save_applied([{
-        "company": "Acme", "title": "Backend Engineer", "status": "Interview",
-    }])
+    storage.save_applied(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "status": "Interview",
+            }
+        ]
+    )
     job_matching.set_application_status("Acme", "Rejected", title="Backend Engineer")
     job_matching.set_application_status("Acme", "Rejected", title="Backend Engineer")
     [record] = storage.load_applied()
@@ -639,9 +725,16 @@ def test_set_application_status_reapplying_the_same_status_does_not_corrupt_reje
 
 
 def test_set_application_status_clears_rejected_from_stage_when_moving_off_rejected():
-    storage.save_applied([{
-        "company": "Acme", "title": "Backend Engineer", "status": "Rejected", "rejected_from_stage": "Applied",
-    }])
+    storage.save_applied(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "status": "Rejected",
+                "rejected_from_stage": "Applied",
+            }
+        ]
+    )
     assert job_matching.set_application_status("Acme", "First Call", title="Backend Engineer") is True
     [record] = storage.load_applied()
     assert "rejected_from_stage" not in record
@@ -663,7 +756,11 @@ def test_set_application_status_forced_promotes_a_matched_only_posting_then_sets
     # never explicitly marked Applied in this app" case.
     job_matching.add_candidates([_job()], "src")
     ok = job_matching.set_application_status(
-        "Acme", "Rejected", title="Backend Engineer", link="https://acme.example/jobs/1", force=True,
+        "Acme",
+        "Rejected",
+        title="Backend Engineer",
+        link="https://acme.example/jobs/1",
+        force=True,
     )
     assert ok is True
     [record] = storage.load_applied()
@@ -680,7 +777,11 @@ def test_set_application_status_forced_promotes_a_saved_only_posting_then_sets_s
     job_matching.add_candidates([_job()], "src")
     storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
     ok = job_matching.set_application_status(
-        "Acme", "Rejected", title="Backend Engineer", link="https://acme.example/jobs/1", force=True,
+        "Acme",
+        "Rejected",
+        title="Backend Engineer",
+        link="https://acme.example/jobs/1",
+        force=True,
     )
     assert ok is True
     assert storage.load_saved() == []
@@ -696,6 +797,7 @@ def test_set_application_status_force_does_not_help_a_completely_untracked_posti
 
 # --- tracked_identities (pre-browse dedup) ----------------------------------
 
+
 def test_tracked_identities_covers_all_three_buckets():
     job_matching.add_candidates([_job()], "src")
     storage.save_saved([{"company": "S Co", "title": "SRE", "link": "https://s.example/1"}])
@@ -703,19 +805,20 @@ def test_tracked_identities_covers_all_three_buckets():
 
     rows = job_matching.tracked_identities()
     assert {(r["where"], r["company"]) for r in rows} == {
-        ("matched", "Acme"), ("saved", "S Co"), ("applied", "A Co"),
+        ("matched", "Acme"),
+        ("saved", "S Co"),
+        ("applied", "A Co"),
     }
 
 
 def test_tracked_identities_canonical_link_matches_the_authoritative_dedup():
-    job_matching.add_candidates(
-        [_job(link="https://www.linkedin.com/comm/jobs/view/42?trk=x")], "src"
-    )
+    job_matching.add_candidates([_job(link="https://www.linkedin.com/comm/jobs/view/42?trk=x")], "src")
     [row] = job_matching.tracked_identities()
     assert row["canonical_link"] == job_matching.canonical_link("https://www.linkedin.com/jobs/view/42/")
 
 
 # --- apply_posting_check (unknown-availability + non-regression) -----------
+
 
 def test_apply_posting_check_records_a_confirmed_open():
     record = {}
@@ -770,6 +873,7 @@ def test_save_to_saved_jobs_preserves_a_non_open_posting_status():
 
 # --- scripts/list_tracked.py, scripts/update_posting_status.py -------------
 
+
 def test_list_tracked_script_runs_without_error(capsys):
     job_matching.add_candidates([_job()], "src")
     list_tracked.main()
@@ -812,10 +916,17 @@ def test_update_posting_status_script_matches_a_canonically_equal_link():
     # the shape list_tracked.py's own canonical_link output vs. a raw
     # LinkedIn/Gmail link can differ by.
     job_matching.add_candidates([_job(link="https://acme.example/jobs/1")], "src")
-    update_posting_status.main([
-        "matched", "--company", "Acme",
-        "--link", "https://acme.example/jobs/1?utm_source=linkedin&trk=abc", "--result", "closed",
-    ])
+    update_posting_status.main(
+        [
+            "matched",
+            "--company",
+            "Acme",
+            "--link",
+            "https://acme.example/jobs/1?utm_source=linkedin&trk=abc",
+            "--result",
+            "closed",
+        ]
+    )
     [record] = storage.load_matched()
     assert record["posting_status"] == storage.POSTING_STATUS_CLOSED
 
@@ -835,15 +946,23 @@ def test_update_posting_status_script_matches_a_canonically_equal_link_for_saved
     # Same canonical-link matching as the "matched" kind (see above) - only
     # ever exercised there until now, not for "saved".
     storage.save_saved([{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}])
-    update_posting_status.main([
-        "saved", "--company", "Acme",
-        "--link", "https://acme.example/jobs/1?utm_source=linkedin&trk=abc", "--result", "closed",
-    ])
+    update_posting_status.main(
+        [
+            "saved",
+            "--company",
+            "Acme",
+            "--link",
+            "https://acme.example/jobs/1?utm_source=linkedin&trk=abc",
+            "--result",
+            "closed",
+        ]
+    )
     [record] = storage.load_saved()
     assert record["posting_status"] == storage.POSTING_STATUS_CLOSED
 
 
 # --- scripts/set_company_careers_url.py -------------------------------------
+
 
 def test_set_company_careers_url_script_records_url(capsys):
     storage.save_match_profile({"companies": ["Acme"]})
@@ -853,20 +972,27 @@ def test_set_company_careers_url_script_records_url(capsys):
 
 
 def test_set_company_careers_url_script_overwrites_an_earlier_url():
-    storage.save_match_profile({
-        "companies": ["Acme"], "company_careers_urls": {"Acme": "https://acme.example/careers"},
-    })
+    storage.save_match_profile(
+        {
+            "companies": ["Acme"],
+            "company_careers_urls": {"Acme": "https://acme.example/careers"},
+        }
+    )
     set_company_careers_url.main(["--company", "Acme", "--url", "https://boards.greenhouse.io/acme"])
     assert storage.load_match_profile()["company_careers_urls"] == {"Acme": "https://boards.greenhouse.io/acme"}
 
 
 def test_set_company_careers_url_script_leaves_other_companies_untouched():
-    storage.save_match_profile({
-        "companies": ["Acme", "Globex"], "company_careers_urls": {"Globex": "https://globex.example/careers"},
-    })
+    storage.save_match_profile(
+        {
+            "companies": ["Acme", "Globex"],
+            "company_careers_urls": {"Globex": "https://globex.example/careers"},
+        }
+    )
     set_company_careers_url.main(["--company", "Acme", "--url", "https://boards.greenhouse.io/acme"])
     assert storage.load_match_profile()["company_careers_urls"] == {
-        "Globex": "https://globex.example/careers", "Acme": "https://boards.greenhouse.io/acme",
+        "Globex": "https://globex.example/careers",
+        "Acme": "https://boards.greenhouse.io/acme",
     }
 
 
@@ -884,10 +1010,17 @@ def test_set_company_careers_url_script_strips_whitespace_from_the_url():
 
 
 def test_update_posting_status_script_unknown_never_overwrites_a_confirmed_status_for_saved(capsys):
-    storage.save_saved([{
-        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1",
-        "posting_status": storage.POSTING_STATUS_OPEN, "posting_checked_at": "2026-11-20",
-    }])
+    storage.save_saved(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "link": "https://acme.example/jobs/1",
+                "posting_status": storage.POSTING_STATUS_OPEN,
+                "posting_checked_at": "2026-11-20",
+            }
+        ]
+    )
     update_posting_status.main(["saved", "--company", "Acme", "--title", "Backend Engineer", "--result", "unknown"])
     [record] = storage.load_saved()
     assert record["posting_status"] == storage.POSTING_STATUS_OPEN
@@ -901,14 +1034,23 @@ def test_update_posting_status_script_refuses_to_guess_when_link_matches_nothing
     # company's *other* tracked posting with the result meant for an
     # untracked one.
     job_matching.add_candidates([_job(link="https://acme.example/jobs/1")], "src")
-    update_posting_status.main([
-        "matched", "--company", "Acme", "--link", "https://acme.example/jobs/999-different", "--result", "closed",
-    ])
+    update_posting_status.main(
+        [
+            "matched",
+            "--company",
+            "Acme",
+            "--link",
+            "https://acme.example/jobs/999-different",
+            "--result",
+            "closed",
+        ]
+    )
     [record] = storage.load_matched()
     assert record["posting_status"] != storage.POSTING_STATUS_CLOSED
 
 
 # --- cross-bucket conflicts (Saved vs Applied) ------------------------------
+
 
 def test_tracked_elsewhere_reports_the_other_bucket():
     job_matching.add_candidates([_job()], "src")
@@ -1001,12 +1143,21 @@ def test_apply_to_applied_jobs_forced_preserves_the_saved_records_own_edits():
     # Saved Jobs since (a corrected salary/description, recruiter notes, a
     # recalculated fit score/notes) and backdating date_saved to today.
     job_matching.add_candidates([_job(description="original scraped description")], "src")
-    storage.save_saved([{
-        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1",
-        "salary": "$180k (negotiated)", "notes": "Recruiter: Jane, phone screen scheduled",
-        "description": "Corrected via the real JD, not the scraped one",
-        "fit_score": 9, "fit_notes": "Great fit, verified manually", "date_saved": "2026-11-01",
-    }])
+    storage.save_saved(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "link": "https://acme.example/jobs/1",
+                "salary": "$180k (negotiated)",
+                "notes": "Recruiter: Jane, phone screen scheduled",
+                "description": "Corrected via the real JD, not the scraped one",
+                "fit_score": 9,
+                "fit_notes": "Great fit, verified manually",
+                "date_saved": "2026-11-01",
+            }
+        ]
+    )
 
     assert job_matching.apply_to_applied_jobs(_job(), force=True) is True
 
@@ -1092,6 +1243,7 @@ def test_set_status_rejects_an_unknown_status():
 
 # --- scoring ---------------------------------------------------------------
 
+
 def test_score_matches_writes_scores_and_reports_errors(monkeypatch):
     storage.save_resume("Backend engineer, Python")
 
@@ -1124,7 +1276,9 @@ def test_score_matches_reports_an_error_when_the_record_is_gone_by_write_time(mo
     storage.save_resume("Backend engineer, Python")
     job_matching.add_candidates([_job()], "src")
     target = storage.load_matched()[0]
-    monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None, provider=None: {"fit_score": 9, "fit_notes": "ok"})
+    monkeypatch.setattr(
+        fit_analysis, "analyze", lambda resume, job, model=None, provider=None: {"fit_score": 9, "fit_notes": "ok"}
+    )
     storage.save_matched([])  # simulate the record disappearing mid-batch
 
     errors, scored = job_matching.score_matches([target])
@@ -1149,10 +1303,14 @@ def test_score_matches_needs_a_resume_regardless_of_batch_size():
     # have misreported "Scored 2 of 3" even though nothing was scored. The
     # scored count returned here must stay 0 no matter how many targets
     # were passed in, so callers can't make that arithmetic mistake.
-    job_matching.add_candidates([
-        _job(), _job(company="Globex", link="https://globex.example/jobs/1"),
-        _job(company="Initech", link="https://initech.example/jobs/1"),
-    ], "src")
+    job_matching.add_candidates(
+        [
+            _job(),
+            _job(company="Globex", link="https://globex.example/jobs/1"),
+            _job(company="Initech", link="https://initech.example/jobs/1"),
+        ],
+        "src",
+    )
     errors, scored = job_matching.score_matches(storage.load_matched())
     assert len(errors) == 1
     assert scored == 0
@@ -1197,7 +1355,10 @@ def test_add_candidates_forwards_provider_to_score_matches(monkeypatch):
 
     monkeypatch.setattr(fit_analysis, "analyze", fake_analyze)
     counts = job_matching.add_candidates(
-        [_job()], "src", model=anthropic_client.DEFAULT_MODEL, provider=anthropic_client,
+        [_job()],
+        "src",
+        model=anthropic_client.DEFAULT_MODEL,
+        provider=anthropic_client,
     )
 
     assert counts["added"] == 1
@@ -1206,6 +1367,7 @@ def test_add_candidates_forwards_provider_to_score_matches(monkeypatch):
 
 
 # --- gmail source ----------------------------------------------------------
+
 
 def test_gmail_alert_candidates_extracts_fields_and_link(monkeypatch):
     storage.save_saved([{"company": "Tracked Co", "title": "x"}])
@@ -1216,10 +1378,21 @@ def test_gmail_alert_candidates_extracts_fields_and_link(monkeypatch):
         return [{"id": "m1", "subject": "Acme is hiring: Backend Engineer", "snippet": "..."}]
 
     monkeypatch.setattr(gmail_client, "search_messages", fake_search)
-    monkeypatch.setattr(job_extract, "extract_opportunity_fields",
-                        lambda s, sn, model=None, provider=None: {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""})
-    monkeypatch.setattr(gmail_client, "get_message_link",
-                        lambda mid, service=None, company="", title="": "https://www.linkedin.com/comm/jobs/view/9")
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda s, sn, model=None, provider=None: {
+            "company": "Acme",
+            "title": "Backend Engineer",
+            "location": "",
+            "salary": "",
+        },
+    )
+    monkeypatch.setattr(
+        gmail_client,
+        "get_message_link",
+        lambda mid, service=None, company="", title="": "https://www.linkedin.com/comm/jobs/view/9",
+    )
 
     candidates, errors = job_matching.gmail_alert_candidates(service=object())
     assert errors == []
@@ -1238,21 +1411,38 @@ def test_gmail_alert_candidates_extracts_fields_and_link(monkeypatch):
 def test_gmail_alert_candidates_does_not_exclude_a_tracked_companys_new_role(monkeypatch):
     storage.save_saved([{"company": "Acme", "title": "Frontend Engineer", "link": "https://acme.example/jobs/1"}])
     monkeypatch.setattr(
-        gmail_client, "search_messages",
-        lambda q, service=None, max_results=5: [{"id": "m1", "subject": "Acme is hiring: Backend Engineer",
-                                                   "snippet": "..."}],
+        gmail_client,
+        "search_messages",
+        lambda q, service=None, max_results=5: [
+            {"id": "m1", "subject": "Acme is hiring: Backend Engineer", "snippet": "..."}
+        ],
     )
-    monkeypatch.setattr(job_extract, "extract_opportunity_fields",
-                        lambda s, sn, model=None, provider=None: {"company": "Acme", "title": "Backend Engineer", "location": "", "salary": ""})
-    monkeypatch.setattr(gmail_client, "get_message_link",
-                        lambda mid, service=None, company="", title="": "https://acme.example/jobs/2")
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda s, sn, model=None, provider=None: {
+            "company": "Acme",
+            "title": "Backend Engineer",
+            "location": "",
+            "salary": "",
+        },
+    )
+    monkeypatch.setattr(
+        gmail_client, "get_message_link", lambda mid, service=None, company="", title="": "https://acme.example/jobs/2"
+    )
 
     candidates, errors = job_matching.gmail_alert_candidates(service=object())
     assert errors == []
-    assert candidates == [{
-        "company": "Acme", "title": "Backend Engineer", "location": "", "salary": "",
-        "link": "https://acme.example/jobs/2", "source_detail": "Acme is hiring: Backend Engineer",
-    }]
+    assert candidates == [
+        {
+            "company": "Acme",
+            "title": "Backend Engineer",
+            "location": "",
+            "salary": "",
+            "link": "https://acme.example/jobs/2",
+            "source_detail": "Acme is hiring: Backend Engineer",
+        }
+    ]
 
 
 def test_gmail_alert_candidates_keeps_going_without_a_link(monkeypatch):
@@ -1261,10 +1451,16 @@ def test_gmail_alert_candidates_keeps_going_without_a_link(monkeypatch):
     # ""` as a genuine "no link in this body", with no trace anywhere -
     # the candidate still needs to be added (so one bad message doesn't
     # stop the whole scan), but the failure must be reported, not hidden.
-    monkeypatch.setattr(gmail_client, "search_messages",
-                        lambda q, service=None, max_results=5: [{"id": "m1", "subject": "s", "snippet": ""}])
-    monkeypatch.setattr(job_extract, "extract_opportunity_fields",
-                        lambda s, sn, model=None, provider=None: {"company": "Acme", "title": "T", "location": "", "salary": ""})
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda q, service=None, max_results=5: [{"id": "m1", "subject": "s", "snippet": ""}],
+    )
+    monkeypatch.setattr(
+        job_extract,
+        "extract_opportunity_fields",
+        lambda s, sn, model=None, provider=None: {"company": "Acme", "title": "T", "location": "", "salary": ""},
+    )
 
     def boom(*a, **k):
         raise RuntimeError("body read failed")
@@ -1279,8 +1475,11 @@ def test_gmail_alert_candidates_forwards_provider_to_job_extract(monkeypatch):
     from src import anthropic_client
 
     seen = {}
-    monkeypatch.setattr(gmail_client, "search_messages",
-                        lambda q, service=None, max_results=5: [{"id": "m1", "subject": "s", "snippet": ""}])
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda q, service=None, max_results=5: [{"id": "m1", "subject": "s", "snippet": ""}],
+    )
     monkeypatch.setattr(gmail_client, "get_message_link", lambda mid, service=None, company="", title="": "")
 
     def fake_extract(subject, snippet, model=None, provider=None):
@@ -1303,11 +1502,15 @@ def test_search_queries_combine_titles_and_keywords():
 def test_search_queries_adds_a_query_per_company_combined_with_each_title():
     profile = {
         **storage.DEFAULT_MATCH_PROFILE,
-        "titles": ["Backend Engineer", "SRE"], "keywords": ["Python"], "companies": ["Acme", " "],
+        "titles": ["Backend Engineer", "SRE"],
+        "keywords": ["Python"],
+        "companies": ["Acme", " "],
     }
     assert job_matching.search_queries(profile) == [
-        "Backend Engineer Python", "SRE Python",
-        "Acme Backend Engineer Python", "Acme SRE Python",
+        "Backend Engineer Python",
+        "SRE Python",
+        "Acme Backend Engineer Python",
+        "Acme SRE Python",
     ]
 
 
@@ -1322,6 +1525,7 @@ def test_search_queries_empty_when_no_titles_or_companies():
 
 # --- profile storage -------------------------------------------------------
 
+
 def test_match_profile_defaults_and_roundtrip():
     assert storage.load_match_profile() == storage.DEFAULT_MATCH_PROFILE
     storage.save_match_profile({"titles": ["Backend Engineer"], "location": "Tel Aviv", "junk": 1})
@@ -1335,8 +1539,11 @@ def test_match_profile_defaults_and_roundtrip():
 SERP_PAYLOAD = {
     "jobs_results": [
         {
-            "title": "Backend Engineer", "company_name": "Acme", "location": "Tel Aviv-Yafo, Israel",
-            "via": "LinkedIn", "description": "Build distributed systems",
+            "title": "Backend Engineer",
+            "company_name": "Acme",
+            "location": "Tel Aviv-Yafo, Israel",
+            "via": "LinkedIn",
+            "description": "Build distributed systems",
             "detected_extensions": {"salary": "₪30K–₪40K a month"},
             "apply_options": [
                 {"title": "LinkedIn", "link": "https://www.linkedin.com/jobs/view/1"},
@@ -1396,8 +1603,11 @@ def test_search_jobs_sends_query_and_location(monkeypatch):
 
 def test_search_jobs_no_results_is_empty_not_error(monkeypatch):
     monkeypatch.setenv(job_search_client.API_KEY_ENV_VAR, "k")
-    monkeypatch.setattr(job_search_client.requests, "get",
-                        lambda *a, **k: _Resp({"error": "Google hasn't returned any results for this query."}))
+    monkeypatch.setattr(
+        job_search_client.requests,
+        "get",
+        lambda *a, **k: _Resp({"error": "Google hasn't returned any results for this query."}),
+    )
     assert job_search_client.search_jobs("zzz") == []
 
 
@@ -1421,9 +1631,22 @@ def test_search_jobs_rejects_a_non_object_payload(monkeypatch):
 
 # --- add_match.py ----------------------------------------------------------
 
+
 def test_add_match_script_single_job():
-    counts = add_match.main(["--source", "linkedin", "--company", "Acme", "--title", "Backend Engineer",
-                             "--link", "https://www.linkedin.com/jobs/view/5/", "--detail", "LinkedIn: picks"])
+    counts = add_match.main(
+        [
+            "--source",
+            "linkedin",
+            "--company",
+            "Acme",
+            "--title",
+            "Backend Engineer",
+            "--link",
+            "https://www.linkedin.com/jobs/view/5/",
+            "--detail",
+            "LinkedIn: picks",
+        ]
+    )
     assert counts["added"] == 1
     [record] = storage.load_matched()
     assert record["source"] == storage.MATCH_SOURCE_LINKEDIN and record["source_detail"] == "LinkedIn: picks"
@@ -1462,16 +1685,37 @@ def test_add_match_script_requires_json_or_company_or_link(capsys):
 
 
 def test_add_match_script_confirmed_open_stamps_open_with_todays_date():
-    add_match.main(["--source", "linkedin", "--company", "Acme", "--title", "Backend Engineer",
-                     "--link", "https://www.linkedin.com/jobs/view/5/", "--confirmed-open"])
+    add_match.main(
+        [
+            "--source",
+            "linkedin",
+            "--company",
+            "Acme",
+            "--title",
+            "Backend Engineer",
+            "--link",
+            "https://www.linkedin.com/jobs/view/5/",
+            "--confirmed-open",
+        ]
+    )
     [record] = storage.load_matched()
     assert record["posting_status"] == storage.POSTING_STATUS_OPEN
     assert record["posting_checked_at"] == date.today().isoformat()
 
 
 def test_add_match_script_without_confirmed_open_defaults_to_unknown():
-    add_match.main(["--source", "linkedin", "--company", "Acme", "--title", "Backend Engineer",
-                     "--link", "https://www.linkedin.com/jobs/view/5/"])
+    add_match.main(
+        [
+            "--source",
+            "linkedin",
+            "--company",
+            "Acme",
+            "--title",
+            "Backend Engineer",
+            "--link",
+            "https://www.linkedin.com/jobs/view/5/",
+        ]
+    )
     [record] = storage.load_matched()
     assert record["posting_status"] == storage.POSTING_STATUS_UNKNOWN
     assert not record["posting_checked_at"]
@@ -1489,14 +1733,17 @@ def test_add_match_script_reports_experience_filter_outcomes(tmp_path, capsys):
     # Regression guard: the CLI report used to silently omit these two
     # counts even though add_candidates() already tracked them - a live run
     # looked like "0 added, nothing else to explain" instead of naming why.
-    storage.save_match_profile(
-        {**storage.DEFAULT_MATCH_PROFILE, "min_experience_years": 3, "max_experience_years": 6}
-    )
+    storage.save_match_profile({**storage.DEFAULT_MATCH_PROFILE, "min_experience_years": 3, "max_experience_years": 6})
     path = tmp_path / "jobs.json"
-    path.write_text(json.dumps([
-        _job(link="a", description="2+ years of backend experience."),
-        _job(company="B", link="b", description="Great ping pong table."),
-    ]), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            [
+                _job(link="a", description="2+ years of backend experience."),
+                _job(company="B", link="b", description="Great ping pong table."),
+            ]
+        ),
+        encoding="utf-8",
+    )
 
     add_match.main(["--source", "linkedin", "--json", str(path)])
 

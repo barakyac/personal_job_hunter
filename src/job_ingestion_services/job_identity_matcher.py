@@ -8,6 +8,7 @@ own lifecycle operations, which load via storage.py) is always the one
 that reads the record lists; this class only ever compares what it's
 given.
 """
+
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -21,8 +22,24 @@ _LINKEDIN_CURRENT_JOB_RE = re.compile(r"[?&]currentJobId=(\d+)", re.IGNORECASE)
 
 # Query params that only track where a click came from - never part of
 # which posting a link points at.
-_TRACKING_PARAMS = {"trackingid", "refid", "trk", "utm_source", "utm_medium", "utm_campaign", "utm_term",
-                    "utm_content", "lipi", "midtoken", "midsig", "eid", "otptoken", "ref", "src", "source"}
+_TRACKING_PARAMS = {
+    "trackingid",
+    "refid",
+    "trk",
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "lipi",
+    "midtoken",
+    "midsig",
+    "eid",
+    "otptoken",
+    "ref",
+    "src",
+    "source",
+}
 
 
 class JobIdentityMatcher:
@@ -59,9 +76,7 @@ class JobIdentityMatcher:
         compare instead - see find_tracked."""
         return self._norm(record.get("company", "")), self._norm(record.get("title", ""))
 
-    def find_tracked(
-        self, candidate: dict, matched: list[dict], saved: list[dict], applied: list[dict]
-    ) -> str | None:
+    def find_tracked(self, candidate: dict, matched: list[dict], saved: list[dict], applied: list[dict]) -> str | None:
         """Where this candidate already lives: "saved", "applied",
         "matched", or None. Matches by canonical link first, then by
         company + title - but only when at least one side has no link to
@@ -105,13 +120,15 @@ class JobIdentityMatcher:
         rows = []
         for where, records in (("matched", matched), ("saved", saved), ("applied", applied)):
             for r in records:
-                rows.append({
-                    "where": where,
-                    "company": r.get("company", ""),
-                    "title": r.get("title", ""),
-                    "link": r.get("link", ""),
-                    "canonical_link": self.canonicalize_link(r.get("link", "")),
-                })
+                rows.append(
+                    {
+                        "where": where,
+                        "company": r.get("company", ""),
+                        "title": r.get("title", ""),
+                        "link": r.get("link", ""),
+                        "canonical_link": self.canonicalize_link(r.get("link", "")),
+                    }
+                )
         return rows
 
     def find_index(self, records: list[dict], record: dict) -> int | None:

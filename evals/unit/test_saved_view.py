@@ -52,7 +52,12 @@ def test_paste_popover_reports_a_missing_company_distinctly_from_already_tracked
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=None, provider=None: {"company": "", "title": "Backend Engineer", "location": "", "salary": ""},
+        lambda description, model=None, provider=None: {
+            "company": "",
+            "title": "Backend Engineer",
+            "location": "",
+            "salary": "",
+        },
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -71,7 +76,12 @@ def test_paste_popover_skips_a_posting_already_in_saved_jobs_without_duplicating
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=None, provider=None: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
+        lambda description, model=None, provider=None: {
+            "company": "Acme",
+            "title": "Backend Engineer",
+            "location": "Remote",
+            "salary": "",
+        },
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -89,7 +99,12 @@ def test_paste_popover_skips_a_posting_already_in_applied_positions_without_dupl
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=None, provider=None: {"company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": ""},
+        lambda description, model=None, provider=None: {
+            "company": "Acme",
+            "title": "Backend Engineer",
+            "location": "Remote",
+            "salary": "",
+        },
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -141,7 +156,12 @@ def test_paste_popover_clears_its_fields_after_a_successful_create(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=None, provider=None: {"company": "Acme", "title": "Backend", "location": "", "salary": ""},
+        lambda description, model=None, provider=None: {
+            "company": "Acme",
+            "title": "Backend",
+            "location": "",
+            "salary": "",
+        },
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -176,7 +196,10 @@ def test_paste_popover_fetches_description_from_link_when_left_blank(monkeypatch
         job_extract,
         "extract_fields",
         lambda description, model=None, provider=None: {
-            "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "100k"
+            "company": "Acme",
+            "title": "Backend Engineer",
+            "location": "Remote",
+            "salary": "100k",
         },
     )
 
@@ -196,6 +219,7 @@ def test_paste_popover_prefers_a_pasted_description_over_fetching(monkeypatch):
     """A pasted description is the fallback for sites that block a plain
     fetch (LinkedIn, Workday, ...) - it must win over auto-fetching, and
     fetch_posting_text must not even be called when one was pasted."""
+
     def fail_if_called(link):
         raise AssertionError("fetch_posting_text should not be called when a description was pasted")
 
@@ -203,7 +227,12 @@ def test_paste_popover_prefers_a_pasted_description_over_fetching(monkeypatch):
     monkeypatch.setattr(
         job_extract,
         "extract_fields",
-        lambda description, model=None, provider=None: {"company": "Acme", "title": "Backend", "location": "", "salary": ""},
+        lambda description, model=None, provider=None: {
+            "company": "Acme",
+            "title": "Backend",
+            "location": "",
+            "salary": "",
+        },
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -260,10 +289,17 @@ def test_selecting_claude_routes_paste_popover_extraction_through_anthropic_clie
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     calls = []
     monkeypatch.setattr(
-        job_extract, "extract_fields",
-        lambda description, model=None, provider=None: calls.append((model, provider)) or {
-            "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "100k",
-        },
+        job_extract,
+        "extract_fields",
+        lambda description, model=None, provider=None: (
+            calls.append((model, provider))
+            or {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "location": "Remote",
+                "salary": "100k",
+            }
+        ),
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -290,10 +326,15 @@ def test_selecting_claude_routes_analyze_fit_row_through_anthropic_client(monkey
 
     calls = []
     monkeypatch.setattr(
-        fit_analysis, "analyze",
-        lambda resume_text, job, model=None, provider=None: calls.append((model, provider)) or {
-            "fit_score": 9, "fit_notes": "Great fit.",
-        },
+        fit_analysis,
+        "analyze",
+        lambda resume_text, job, model=None, provider=None: (
+            calls.append((model, provider))
+            or {
+                "fit_score": 9,
+                "fit_notes": "Great fit.",
+            }
+        ),
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -317,10 +358,15 @@ def test_selecting_claude_routes_calculate_fit_for_all_through_anthropic_client(
 
     calls = []
     monkeypatch.setattr(
-        fit_analysis, "analyze",
-        lambda resume_text, job, model=None, provider=None: calls.append((model, provider)) or {
-            "fit_score": 9, "fit_notes": "Great fit.",
-        },
+        fit_analysis,
+        "analyze",
+        lambda resume_text, job, model=None, provider=None: (
+            calls.append((model, provider))
+            or {
+                "fit_score": 9,
+                "fit_notes": "Great fit.",
+            }
+        ),
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -341,18 +387,30 @@ def test_paste_popover_and_fit_analysis_use_different_ollama_tiers(monkeypatch):
     # under the default provider every other test in this file already runs.
     extract_calls = []
     monkeypatch.setattr(
-        job_extract, "extract_fields",
-        lambda description, model=None, provider=None: extract_calls.append((model, provider)) or {
-            "company": "Acme", "title": "Backend Engineer", "location": "Remote", "salary": "100k",
-        },
+        job_extract,
+        "extract_fields",
+        lambda description, model=None, provider=None: (
+            extract_calls.append((model, provider))
+            or {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "location": "Remote",
+                "salary": "100k",
+            }
+        ),
     )
     fit_calls = []
     storage.save_resume("My resume")
     monkeypatch.setattr(
-        fit_analysis, "analyze",
-        lambda resume_text, job, model=None, provider=None: fit_calls.append((model, provider)) or {
-            "fit_score": 9, "fit_notes": "Great fit.",
-        },
+        fit_analysis,
+        "analyze",
+        lambda resume_text, job, model=None, provider=None: (
+            fit_calls.append((model, provider))
+            or {
+                "fit_score": 9,
+                "fit_notes": "Great fit.",
+            }
+        ),
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -403,10 +461,17 @@ def test_move_to_applied_drops_posting_status():
     # has no meaning once the position has moved to Applied.
     from src import saved_view
 
-    storage.save_saved([{
-        "company": "Acme", "title": "Backend", "link": "",
-        "posting_status": storage.POSTING_STATUS_OPEN, "date_saved": "2026-01-01",
-    }])
+    storage.save_saved(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_OPEN,
+                "date_saved": "2026-01-01",
+            }
+        ]
+    )
     records = storage.load_saved()
 
     saved_view._move_to_applied(records, 0, date(2026, 1, 2), "Applied")
@@ -416,10 +481,17 @@ def test_move_to_applied_drops_posting_status():
 
 
 def test_mark_closed_button_marks_position_closed():
-    storage.save_saved([{
-        "company": "Acme", "title": "Backend", "link": "",
-        "posting_status": storage.POSTING_STATUS_OPEN, "date_saved": "2026-01-01",
-    }])
+    storage.save_saved(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_OPEN,
+                "date_saved": "2026-01-01",
+            }
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
     close_button = next(b for b in at.button if b.key == "toggle_closed_row_Acme_Backend_0")
@@ -432,10 +504,17 @@ def test_mark_closed_button_marks_position_closed():
 
 
 def test_unknown_posting_status_shows_a_caption_without_disabling_actions():
-    storage.save_saved([{
-        "company": "Acme", "title": "Backend", "link": "",
-        "posting_status": storage.POSTING_STATUS_UNKNOWN, "date_saved": "2026-01-01",
-    }])
+    storage.save_saved(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_UNKNOWN,
+                "date_saved": "2026-01-01",
+            }
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
 
@@ -451,12 +530,22 @@ def test_bulk_edit_round_trip_preserves_fit_detail_and_checked_at_fields():
     # whatever's in storage.SAVED_COLUMNS - a field left out of that list
     # would be silently dropped the moment someone clicks "Save changes"
     # without even touching the grid.
-    storage.save_saved([{
-        "company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01",
-        "posting_status": storage.POSTING_STATUS_CLOSED, "posting_checked_at": "2026-11-20",
-        "fit_matched": "Python: matches", "fit_required_gaps": "AWS: gap",
-        "fit_preferred_gaps": "K8s: gap", "fit_unknowns": "On-call: unknown",
-    }])
+    storage.save_saved(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "link": "",
+                "date_saved": "2026-01-01",
+                "posting_status": storage.POSTING_STATUS_CLOSED,
+                "posting_checked_at": "2026-11-20",
+                "fit_matched": "Python: matches",
+                "fit_required_gaps": "AWS: gap",
+                "fit_preferred_gaps": "K8s: gap",
+                "fit_unknowns": "On-call: unknown",
+            }
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
     at.button(key="save_saved_btn").click().run()
@@ -471,10 +560,17 @@ def test_bulk_edit_round_trip_preserves_fit_detail_and_checked_at_fields():
 
 
 def test_closed_posting_hidden_by_default_toggle():
-    storage.save_saved([{
-        "company": "Acme", "title": "Backend", "link": "",
-        "posting_status": storage.POSTING_STATUS_CLOSED, "date_saved": "2026-01-01",
-    }])
+    storage.save_saved(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_CLOSED,
+                "date_saved": "2026-01-01",
+            }
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
 
@@ -486,12 +582,24 @@ def test_closed_posting_hidden_by_default_toggle():
 
 
 def test_overflow_menu_offers_reopen_for_a_closed_position_when_shown():
-    storage.save_saved([
-        {"company": "Acme", "title": "Backend", "link": "", "posting_status": storage.POSTING_STATUS_OPEN,
-         "date_saved": "2026-01-01"},
-        {"company": "Globex", "title": "Frontend", "link": "", "posting_status": storage.POSTING_STATUS_CLOSED,
-         "date_saved": "2026-01-01"},
-    ])
+    storage.save_saved(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_OPEN,
+                "date_saved": "2026-01-01",
+            },
+            {
+                "company": "Globex",
+                "title": "Frontend",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_CLOSED,
+                "date_saved": "2026-01-01",
+            },
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
     at = at.toggle(key="hide_closed_postings").set_value(False).run()
@@ -510,12 +618,24 @@ def test_closed_postings_sort_to_the_end_by_default():
     # round-trips through an unmodified "Save changes" click instead: the
     # editor hands back rows in the same order it was given, so the saved
     # order reflects what the grid displayed.
-    storage.save_saved([
-        {"company": "Closed Co", "title": "A", "link": "", "posting_status": storage.POSTING_STATUS_CLOSED,
-         "date_saved": "2026-01-01"},
-        {"company": "Open Co", "title": "B", "link": "", "posting_status": storage.POSTING_STATUS_OPEN,
-         "date_saved": "2026-01-01"},
-    ])
+    storage.save_saved(
+        [
+            {
+                "company": "Closed Co",
+                "title": "A",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_CLOSED,
+                "date_saved": "2026-01-01",
+            },
+            {
+                "company": "Open Co",
+                "title": "B",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_OPEN,
+                "date_saved": "2026-01-01",
+            },
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
     at.button(key="save_saved_btn").click().run()
@@ -525,11 +645,13 @@ def test_closed_postings_sort_to_the_end_by_default():
 
 
 def test_sorts_by_fit_score_descending_with_unscored_last():
-    storage.save_saved([
-        {"company": "Low", "title": "A", "link": "", "date_saved": "2026-01-01", "fit_score": 3},
-        {"company": "Unscored", "title": "B", "link": "", "date_saved": "2026-01-01"},
-        {"company": "High", "title": "C", "link": "", "date_saved": "2026-01-01", "fit_score": 9},
-    ])
+    storage.save_saved(
+        [
+            {"company": "Low", "title": "A", "link": "", "date_saved": "2026-01-01", "fit_score": 3},
+            {"company": "Unscored", "title": "B", "link": "", "date_saved": "2026-01-01"},
+            {"company": "High", "title": "C", "link": "", "date_saved": "2026-01-01", "fit_score": 9},
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
     at.button(key="save_saved_btn").click().run()
@@ -539,13 +661,19 @@ def test_sorts_by_fit_score_descending_with_unscored_last():
 
 
 def test_closed_postings_still_sort_last_regardless_of_fit_score():
-    storage.save_saved([
-        {
-            "company": "Closed High Score", "title": "A", "link": "", "date_saved": "2026-01-01",
-            "fit_score": 10, "posting_status": storage.POSTING_STATUS_CLOSED,
-        },
-        {"company": "Open Low Score", "title": "B", "link": "", "date_saved": "2026-01-01", "fit_score": 1},
-    ])
+    storage.save_saved(
+        [
+            {
+                "company": "Closed High Score",
+                "title": "A",
+                "link": "",
+                "date_saved": "2026-01-01",
+                "fit_score": 10,
+                "posting_status": storage.POSTING_STATUS_CLOSED,
+            },
+            {"company": "Open Low Score", "title": "B", "link": "", "date_saved": "2026-01-01", "fit_score": 1},
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
     at.button(key="save_saved_btn").click().run()
@@ -564,12 +692,24 @@ def test_hide_closed_toggle_not_shown_when_nothing_is_closed():
 
 
 def test_hide_closed_toggle_defaults_to_on():
-    storage.save_saved([
-        {"company": "Open Co", "title": "A", "link": "", "posting_status": storage.POSTING_STATUS_OPEN,
-         "date_saved": "2026-01-01"},
-        {"company": "Closed Co", "title": "B", "link": "", "posting_status": storage.POSTING_STATUS_CLOSED,
-         "date_saved": "2026-01-01"},
-    ])
+    storage.save_saved(
+        [
+            {
+                "company": "Open Co",
+                "title": "A",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_OPEN,
+                "date_saved": "2026-01-01",
+            },
+            {
+                "company": "Closed Co",
+                "title": "B",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_CLOSED,
+                "date_saved": "2026-01-01",
+            },
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
 
@@ -583,12 +723,24 @@ def test_hide_closed_toggle_defaults_to_on():
 
 
 def test_hide_closed_toggle_filters_table_but_keeps_closed_rows_on_save():
-    storage.save_saved([
-        {"company": "Open Co", "title": "A", "link": "", "posting_status": storage.POSTING_STATUS_OPEN,
-         "date_saved": "2026-01-01"},
-        {"company": "Closed Co", "title": "B", "link": "", "posting_status": storage.POSTING_STATUS_CLOSED,
-         "date_saved": "2026-01-01"},
-    ])
+    storage.save_saved(
+        [
+            {
+                "company": "Open Co",
+                "title": "A",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_OPEN,
+                "date_saved": "2026-01-01",
+            },
+            {
+                "company": "Closed Co",
+                "title": "B",
+                "link": "",
+                "posting_status": storage.POSTING_STATUS_CLOSED,
+                "date_saved": "2026-01-01",
+            },
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
     at = at.toggle(key="hide_closed_postings").set_value(True).run()
@@ -688,7 +840,14 @@ def test_calculate_fit_skips_positions_that_already_have_a_score(monkeypatch):
     storage.save_resume("My resume")
     storage.save_saved(
         [
-            {"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01", "fit_score": 5, "fit_notes": "Old."},
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "link": "",
+                "date_saved": "2026-01-01",
+                "fit_score": 5,
+                "fit_notes": "Old.",
+            },
             {"company": "Globex", "title": "Frontend", "link": "", "date_saved": "2026-01-02"},
         ]
     )
@@ -720,7 +879,10 @@ def test_calculate_fit_skips_closed_postings(monkeypatch):
     storage.save_saved(
         [
             {
-                "company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01",
+                "company": "Acme",
+                "title": "Backend",
+                "link": "",
+                "date_saved": "2026-01-01",
                 "posting_status": storage.POSTING_STATUS_CLOSED,
             },
             {"company": "Globex", "title": "Frontend", "link": "", "date_saved": "2026-01-02"},
@@ -750,7 +912,10 @@ def test_calculate_fit_shows_info_when_only_closed_postings_are_unscored():
     storage.save_saved(
         [
             {
-                "company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01",
+                "company": "Acme",
+                "title": "Backend",
+                "link": "",
+                "date_saved": "2026-01-01",
                 "posting_status": storage.POSTING_STATUS_CLOSED,
             },
             {"company": "Globex", "title": "Frontend", "link": "", "date_saved": "2026-01-02", "fit_score": 5},
@@ -843,7 +1008,9 @@ def test_analyze_fit_row_button_scores_a_single_position(monkeypatch):
     storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
 
     monkeypatch.setattr(
-        fit_analysis, "analyze", lambda resume_text, job, model=None, provider=None: {"fit_score": 9, "fit_notes": "Great fit."}
+        fit_analysis,
+        "analyze",
+        lambda resume_text, job, model=None, provider=None: {"fit_score": 9, "fit_notes": "Great fit."},
     )
 
     at = AppTest.from_function(_render_saved).run()
@@ -878,10 +1045,12 @@ def test_overflow_remove_opens_confirmation_dialog_without_removing():
 
 
 def test_search_filters_the_primary_list():
-    storage.save_saved([
-        {"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"},
-        {"company": "Globex", "title": "Frontend", "link": "", "date_saved": "2026-01-01"},
-    ])
+    storage.save_saved(
+        [
+            {"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"},
+            {"company": "Globex", "title": "Frontend", "link": "", "date_saved": "2026-01-01"},
+        ]
+    )
 
     at = AppTest.from_function(_render_saved).run()
     at = at.text_input(key="saved_search").set_value("acme").run()

@@ -280,9 +280,7 @@ def test_load_credentials_refreshes_expired_token(monkeypatch):
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=True, refresh_token="r1")
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     result = gmail_client._load_credentials()
 
@@ -296,9 +294,7 @@ def test_load_credentials_raises_and_clears_token_when_refresh_fails(monkeypatch
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=True, refresh_token="r1", raise_on_refresh=True)
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     with pytest.raises(gmail_client.GmailAuthError, match="connection expired"):
         gmail_client._load_credentials()
@@ -312,9 +308,7 @@ def test_load_credentials_raises_and_clears_token_when_expired_without_refresh_t
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=True, refresh_token=None)
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     with pytest.raises(gmail_client.GmailAuthError, match="connection expired"):
         gmail_client._load_credentials()
@@ -326,9 +320,7 @@ def test_load_credentials_returns_valid_token_unchanged(monkeypatch):
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=False, refresh_token="r1")
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     result = gmail_client._load_credentials()
 
@@ -423,9 +415,7 @@ def test_disconnect_revokes_and_deletes_local_token(monkeypatch):
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=False, refresh_token="r1", token="access-token")
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     revoked = {}
 
@@ -445,9 +435,7 @@ def test_disconnect_still_deletes_token_when_revoke_fails(monkeypatch):
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=False, refresh_token="r1")
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     def fake_post(url, params=None, timeout=None):
         raise RuntimeError("offline")
@@ -774,12 +762,14 @@ def test_get_message_link_prefers_title_over_company_when_company_has_several_ca
     payload = {"mimeType": "text/plain", "body": {"data": _b64(body)}}
     service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
 
-    assert gmail_client.get_message_link(
-        "1", service=service, company="Acme", title="GTM Engineer - RevAI"
-    ) == "https://www.linkedin.com/comm/jobs/view/111/?trk=a"
-    assert gmail_client.get_message_link(
-        "1", service=service, company="Acme", title="Senior Platform Engineer"
-    ) == "https://www.linkedin.com/comm/jobs/view/222/?trk=b"
+    assert (
+        gmail_client.get_message_link("1", service=service, company="Acme", title="GTM Engineer - RevAI")
+        == "https://www.linkedin.com/comm/jobs/view/111/?trk=a"
+    )
+    assert (
+        gmail_client.get_message_link("1", service=service, company="Acme", title="Senior Platform Engineer")
+        == "https://www.linkedin.com/comm/jobs/view/222/?trk=b"
+    )
 
 
 def test_get_message_link_ignores_title_shared_by_a_different_companys_card():
@@ -878,9 +868,7 @@ def test_save_oauth_config_rejects_empty_secret():
 
 
 def test_save_oauth_config_persists_and_generates_encryption_key():
-    gmail_client.save_oauth_config(
-        "  123.apps.googleusercontent.com  ", "  shh-secret  "
-    )
+    gmail_client.save_oauth_config("  123.apps.googleusercontent.com  ", "  shh-secret  ")
 
     assert gmail_client.has_persisted_config()
     saved = json.loads(gmail_client.config_file().read_text(encoding="utf-8"))

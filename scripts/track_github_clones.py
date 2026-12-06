@@ -18,6 +18,7 @@ No non-stdlib dependencies on purpose, so CI doesn't need to install this
 project's requirements.txt just to run a weekly traffic snapshot. Requires
 the `gh` CLI, authenticated as a user/token with push access to the repo.
 """
+
 import argparse
 import json
 import os
@@ -46,7 +47,8 @@ def save_history(path: Path, history: dict) -> None:
 def fetch_traffic() -> dict:
     result = subprocess.run(
         ["gh", "api", f"repos/{REPO}/traffic/clones"],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     if result.returncode != 0:
         raise RuntimeError(f"gh api call failed: {result.stderr.strip()}")
@@ -88,7 +90,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--summary", action="store_true", help="print the summary without fetching new data")
     parser.add_argument(
-        "--history-file", type=Path, default=None,
+        "--history-file",
+        type=Path,
+        default=None,
         help="where to store the merged history (default: data/github_clones_history.json)",
     )
     args = parser.parse_args()

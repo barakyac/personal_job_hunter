@@ -60,9 +60,7 @@ def test_chat_raises_when_api_key_missing(monkeypatch):
 
 def test_chat_returns_text_from_response(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setattr(
-        openai_client.openai, "OpenAI", _fake_openai_factory(_Response("Here's some advice."))
-    )
+    monkeypatch.setattr(openai_client.openai, "OpenAI", _fake_openai_factory(_Response("Here's some advice.")))
 
     result = openai_client.chat([{"role": "user", "content": "Any tips?"}])
 
@@ -72,9 +70,7 @@ def test_chat_returns_text_from_response(monkeypatch):
 def test_chat_sends_messages_and_model_unchanged(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     holder = {}
-    monkeypatch.setattr(
-        openai_client.openai, "OpenAI", _fake_openai_factory(_Response("ok"), holder)
-    )
+    monkeypatch.setattr(openai_client.openai, "OpenAI", _fake_openai_factory(_Response("ok"), holder))
 
     messages = [
         {"role": "system", "content": "You are helpful."},

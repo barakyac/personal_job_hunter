@@ -71,9 +71,7 @@ def test_chat_returns_text_from_response(monkeypatch):
 def test_chat_splits_system_message_and_sets_fallback_params(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     holder = {}
-    monkeypatch.setattr(
-        anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(_Response("ok"), holder)
-    )
+    monkeypatch.setattr(anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(_Response("ok"), holder))
 
     messages = [
         {"role": "system", "content": "You are helpful."},
@@ -191,9 +189,7 @@ def test_chat_json_strips_markdown_fence(monkeypatch):
 
 def test_chat_json_raises_on_non_json_content(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    monkeypatch.setattr(
-        anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(_Response("not json at all"))
-    )
+    monkeypatch.setattr(anthropic_client.anthropic, "Anthropic", _fake_anthropic_factory(_Response("not json at all")))
 
     with pytest.raises(anthropic_client.AnthropicError, match="non-JSON"):
         anthropic_client.chat_json("system", "user")

@@ -10,6 +10,7 @@ timestamp - only a successful check can set Open or Closed.
         --link https://www.linkedin.com/jobs/view/123/ --result closed
     python scripts/update_posting_status.py saved --company Acme --result unknown
 """
+
 import argparse
 import datetime as dt
 import sys
@@ -35,7 +36,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--title", default="")
     parser.add_argument("--link", default="")
     parser.add_argument(
-        "--result", choices=sorted(RESULTS), required=True,
+        "--result",
+        choices=sorted(RESULTS),
+        required=True,
         help="what the check actually established - 'unknown' for a failed check",
     )
     args = parser.parse_args(argv)

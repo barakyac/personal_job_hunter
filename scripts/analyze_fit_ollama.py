@@ -7,6 +7,7 @@ Requires `ollama serve` running locally with the target model pulled
     python scripts/analyze_fit_ollama.py saved
     python scripts/analyze_fit_ollama.py applied --status "First Call"
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -32,10 +33,7 @@ def main() -> None:
     saver = storage.save_saved if args.kind == "saved" else storage.save_applied
 
     records = loader()
-    targets = [
-        i for i, r in enumerate(records)
-        if not args.status or (r.get("status") or "") == args.status
-    ]
+    targets = [i for i, r in enumerate(records) if not args.status or (r.get("status") or "") == args.status]
 
     if not targets:
         print(f"No {args.kind} positions to analyze.")
