@@ -1,5 +1,13 @@
+[tool.ruff]
+line-length = 120
+
 [tool.pytest.ini_options]
 testpaths = ["evals"]
 markers = [
     "llm: calls the local Ollama model - slow, auto-skipped if Ollama isn't reachable",
 ]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+check_untyped_defs = true
