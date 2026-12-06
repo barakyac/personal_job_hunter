@@ -343,19 +343,18 @@ def render(
                         if st.button("Open details", key=f"details_btn_{i}"):
                             _card_details_dialog(i)
 
-                    if record.get("call_notes"):
-                        # A pop-up dialog rather than an inline expander -
-                        # reuses _call_notes_dialog (same one "Log call"
-                        # opens) so viewing notes and editing them happen in
-                        # the same place instead of two different surfaces.
-                        if st.button(
-                            "Call notes",
-                            key=f"view_call_notes_btn_{i}",
-                            icon="💬",
-                            help="View call notes",
-                            use_container_width=True,
-                        ):
-                            _call_notes_dialog(i)
+                    # A pop-up dialog rather than an inline expander -
+                    # reuses _call_notes_dialog (same one "Log call"
+                    # opens) so viewing notes and editing them happen in
+                    # the same place instead of two different surfaces.
+                    if record.get("call_notes") and st.button(
+                        "Call notes",
+                        key=f"view_call_notes_btn_{i}",
+                        icon="💬",
+                        help="View call notes",
+                        use_container_width=True,
+                    ):
+                        _call_notes_dialog(i)
 
                     # The link button needs its own full-width row: its
                     # accessible name/label has to actually read "Open job

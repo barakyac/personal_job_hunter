@@ -426,7 +426,6 @@ def page_header(title: str, caption: str = "", primary_label: str | None = None,
             st.caption(caption)
     clicked = False
     if primary_label:
-        with action_col:
-            with st.container(key=f"jh-header-action-{primary_key}"):
-                clicked = st.button(primary_label, key=primary_key, type="primary")
+        with action_col, st.container(key=f"jh-header-action-{primary_key}"):
+            clicked = st.button(primary_label, key=primary_key, type="primary")
     return clicked

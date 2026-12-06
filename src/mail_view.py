@@ -638,7 +638,7 @@ def _fetch_description(link: str) -> str:
     from a logged-in browser."""
     try:
         return fit_analysis.fetch_posting_text(link)
-    except Exception:
+    except Exception:  # noqa: BLE001 - arbitrary site fetch/parse failures; best-effort per the docstring above
         return ""
 
 
@@ -724,7 +724,7 @@ def _add_opportunity_as_saved(msg: dict, provider: dict) -> tuple[str, bool]:
         # in a real-world email body) must never block adding the position
         # itself, so it falls back to an empty link rather than raising.
         link = gmail_client.get_message_link(msg["id"], company=company, title=fields["title"])
-    except Exception:
+    except Exception:  # noqa: BLE001 - auth/API/shape errors; best-effort per the comment above
         link = ""
 
     description = _fetch_description(link)
@@ -892,7 +892,7 @@ def _add_unlisted_as_applied(item: dict) -> bool:
         # Best-effort, same as _add_opportunity_as_saved - never block
         # adding the position over a link-lookup failure.
         link = gmail_client.get_message_link(msg["id"], company=fields["company"], title=fields["title"])
-    except Exception:
+    except Exception:  # noqa: BLE001 - same as _add_opportunity_as_saved above
         link = ""
     today = dt.date.today().isoformat()
     candidate = {

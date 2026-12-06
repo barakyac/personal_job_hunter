@@ -244,7 +244,7 @@ def test_save_token_writes_encrypted_credentials_file(monkeypatch):
     raw = gmail_client.token_file().read_bytes()
     # Not plaintext on disk.
     assert b"super-secret-rt" not in raw
-    with pytest.raises(Exception):
+    with pytest.raises((json.JSONDecodeError, UnicodeDecodeError)):
         json.loads(raw)
 
     saved = json.loads(Fernet(key).decrypt(raw))

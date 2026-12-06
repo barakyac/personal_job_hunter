@@ -301,15 +301,14 @@ def _render_row(record: dict, row_key: str, provider: dict) -> None:
             if record.get("link"):
                 st.markdown(f"[Open ↗]({record['link']})")
 
-        with more_col:
-            with st.popover("⋮", key=f"overflow_{row_key}"):
-                if st.button("Edit", key=f"edit_row_{row_key}", use_container_width=True):
-                    _edit_saved_dialog(record, row_key)
-                close_label = "Reopen" if closed else "Mark closed"
-                if st.button(close_label, key=f"toggle_closed_row_{row_key}", use_container_width=True):
-                    _toggle_closed(record)
-                if st.button("Remove", key=f"remove_row_{row_key}", use_container_width=True):
-                    _confirm_remove_dialog(record, row_key)
+        with more_col, st.popover("⋮", key=f"overflow_{row_key}"):
+            if st.button("Edit", key=f"edit_row_{row_key}", use_container_width=True):
+                _edit_saved_dialog(record, row_key)
+            close_label = "Reopen" if closed else "Mark closed"
+            if st.button(close_label, key=f"toggle_closed_row_{row_key}", use_container_width=True):
+                _toggle_closed(record)
+            if st.button("Remove", key=f"remove_row_{row_key}", use_container_width=True):
+                _confirm_remove_dialog(record, row_key)
 
 
 def render() -> None:

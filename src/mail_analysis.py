@@ -67,7 +67,7 @@ Respond ONLY with JSON in this exact shape:
 def _message_date(message: dict) -> date | None:
     try:
         return parsedate_to_datetime(message.get("date", "")).date()
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 

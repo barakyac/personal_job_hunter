@@ -49,6 +49,7 @@ def fetch_traffic() -> dict:
         ["gh", "api", f"repos/{REPO}/traffic/clones"],
         capture_output=True,
         text=True,
+        check=False,
     )
     if result.returncode != 0:
         raise RuntimeError(f"gh api call failed: {result.stderr.strip()}")

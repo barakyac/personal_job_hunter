@@ -58,7 +58,7 @@ def render() -> None:
         if st.button("Use uploaded file", disabled=uploaded is None):
             try:
                 text = resume_extract.extract_text(uploaded)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - pypdf/python-docx raise many different error types for a malformed upload
                 st.error(f"Could not read {uploaded.name}: {exc}")
             else:
                 storage.save_resume_original(uploaded.getvalue(), uploaded.name)
@@ -98,7 +98,7 @@ def render() -> None:
     if st.button("Add supporting document", disabled=extra_uploaded is None):
         try:
             resume_extract.extract_text(extra_uploaded)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - same as the resume upload above
             st.error(f"Could not read {extra_uploaded.name}: {exc}")
         else:
             storage.save_personal_file(extra_uploaded.getvalue(), extra_uploaded.name)
@@ -143,7 +143,7 @@ def _rebuild_personal_context() -> None:
         buf.name = path.name
         try:
             text = resume_extract.extract_text(buf)
-        except Exception:
+        except Exception:  # noqa: BLE001, S112 - same as the resume upload above; skip a file this can't parse rather than fail the whole rebuild
             continue
         if text.strip():
             parts.append(f"--- {path.name} ---\n{text}")

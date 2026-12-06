@@ -21,7 +21,7 @@ reality, ...) for those transitions, which this module never calls and
 which never call into this one either.
 """
 
-from typing import Callable
+from collections.abc import Callable
 
 from src import storage
 from src.data_saver_dir import JobDataSaver

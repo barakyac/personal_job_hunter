@@ -546,7 +546,6 @@ def test_authorize_button_requests_offline_consent_with_exact_scopes(monkeypatch
 
         def authorize_button(self, **kwargs):
             captured["authorize_kwargs"] = kwargs
-            return None
 
     monkeypatch.setattr("streamlit_oauth.OAuth2Component", _FakeOAuth2Component)
 
@@ -554,12 +553,9 @@ def test_authorize_button_requests_offline_consent_with_exact_scopes(monkeypatch
 
     kwargs = captured["authorize_kwargs"]
     assert kwargs["scope"] == gmail_client.scope_string()
-    assert kwargs["scope"] == " ".join(
-        [
-            "openid",
-            "https://www.googleapis.com/auth/userinfo.email",
-            "https://www.googleapis.com/auth/gmail.readonly",
-        ]
+    assert (
+        kwargs["scope"]
+        == "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.readonly"
     )
     assert kwargs["extras_params"] == {"access_type": "offline", "prompt": "consent"}
 
@@ -1441,7 +1437,7 @@ def _connect_with_two_companies(monkeypatch) -> None:
     monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
 
     def fake_search(query, service=None, max_results=5):
-        if query.startswith('subject:"Acme"') or query.startswith('subject:"Globex"'):
+        if query.startswith(('subject:"Acme"', 'subject:"Globex"')):
             return [
                 {
                     "subject": "Update on your application",
@@ -1547,7 +1543,7 @@ def test_analyze_all_skips_companies_already_at_a_final_outcome(monkeypatch):
                     "looks_like_rejection": False,
                 }
             ]
-            if query.startswith('subject:"Acme"') or query.startswith('subject:"Globex"')
+            if query.startswith(('subject:"Acme"', 'subject:"Globex"'))
             else []
         ),
     )

@@ -1488,7 +1488,7 @@ def test_gmail_alert_candidates_forwards_provider_to_job_extract(monkeypatch):
 
     monkeypatch.setattr(job_extract, "extract_opportunity_fields", fake_extract)
 
-    candidates, errors = job_matching.gmail_alert_candidates(service=object(), provider=anthropic_client)
+    _candidates, errors = job_matching.gmail_alert_candidates(service=object(), provider=anthropic_client)
 
     assert errors == []
     assert seen["provider"] is anthropic_client

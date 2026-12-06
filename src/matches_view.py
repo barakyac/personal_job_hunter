@@ -391,135 +391,134 @@ def _fit_tier(score) -> str:
 def _render_card(record: dict) -> None:
     key = _row_key(record)
     status = record.get("match_status") or storage.MATCH_STATUS_NEW
-    with st.container(border=True, key=f"jh-match-card-{key}"):
-        with st.container(key=f"jh-match-row-{key}"):
-            cols = st.columns([0.35, 4.0, 0.8, 1.7, 1.6, 1.6, 0.6, 2.0, 0.6], gap="small", vertical_alignment="center")
-            icon_col, info_col, score_col, why_col, desc_col, open_col, save_col, apply_col, dismiss_col = cols
-            with icon_col:
-                st.markdown(layout.company_mark(record.get("company", "")), unsafe_allow_html=True)
-            with info_col:
-                posting_status = record.get("posting_status") or storage.POSTING_STATUS_OPEN
-                posting_bit = posting_status if posting_status != storage.POSTING_STATUS_OPEN else None
-                # Scraped straight from LinkedIn/Google Jobs postings - escape
-                # before it goes into unsafe_allow_html markdown, same reason
-                # _preformatted (above) escapes job descriptions and fit
-                # notes: a title or company name containing "<"/"&" would
-                # otherwise break the layout or inject markup.
-                company_html = (
-                    f'<span class="jh-match-company" style="font-weight:700;">'
-                    f"{html.escape(record.get('company') or 'Unknown company')}</span>"
-                )
-                meta = [company_html] + [
-                    html.escape(str(b))
-                    for b in [
-                        record.get("location"),
-                        record.get("salary"),
-                        record.get("source"),
-                        record.get("date_found"),
-                        posting_bit,
-                    ]
-                    if b
+    with st.container(border=True, key=f"jh-match-card-{key}"), st.container(key=f"jh-match-row-{key}"):
+        cols = st.columns([0.35, 4.0, 0.8, 1.7, 1.6, 1.6, 0.6, 2.0, 0.6], gap="small", vertical_alignment="center")
+        icon_col, info_col, score_col, why_col, desc_col, open_col, save_col, apply_col, dismiss_col = cols
+        with icon_col:
+            st.markdown(layout.company_mark(record.get("company", "")), unsafe_allow_html=True)
+        with info_col:
+            posting_status = record.get("posting_status") or storage.POSTING_STATUS_OPEN
+            posting_bit = posting_status if posting_status != storage.POSTING_STATUS_OPEN else None
+            # Scraped straight from LinkedIn/Google Jobs postings - escape
+            # before it goes into unsafe_allow_html markdown, same reason
+            # _preformatted (above) escapes job descriptions and fit
+            # notes: a title or company name containing "<"/"&" would
+            # otherwise break the layout or inject markup.
+            company_html = (
+                f'<span class="jh-match-company" style="font-weight:700;">'
+                f"{html.escape(record.get('company') or 'Unknown company')}</span>"
+            )
+            meta = [company_html] + [
+                html.escape(str(b))
+                for b in [
+                    record.get("location"),
+                    record.get("salary"),
+                    record.get("source"),
+                    record.get("date_found"),
+                    posting_bit,
                 ]
-                st.markdown(
-                    f'<div class="jh-match-title">{html.escape(record.get("title") or "Untitled")}</div>'
-                    f'<div class="jh-match-meta">{" · ".join(meta)}</div>',
-                    unsafe_allow_html=True,
-                )
-            with score_col:
-                score = record.get("fit_score")
-                if score not in (None, ""):
-                    with st.container(key=f"jh-match-score-{_fit_tier(score)}-{key}"):
-                        if st.button(f"{score}/10", key=f"match_score_open_{key}", help="Why you match"):
-                            _fit_explanation_dialog(record)
-                else:
-                    st.caption("Not scored")
-            with why_col:
-                if record.get("fit_notes"):
-                    if st.button(
-                        "Why you match",
-                        key=f"match_why_{key}",
-                        icon=":material/comment:",
-                        help="Show the full match explanation",
-                    ):
+                if b
+            ]
+            st.markdown(
+                f'<div class="jh-match-title">{html.escape(record.get("title") or "Untitled")}</div>'
+                f'<div class="jh-match-meta">{" · ".join(meta)}</div>',
+                unsafe_allow_html=True,
+            )
+        with score_col:
+            score = record.get("fit_score")
+            if score not in (None, ""):
+                with st.container(key=f"jh-match-score-{_fit_tier(score)}-{key}"):
+                    if st.button(f"{score}/10", key=f"match_score_open_{key}", help="Why you match"):
                         _fit_explanation_dialog(record)
-            with desc_col:
-                if record.get("description"):
-                    if st.button(
-                        "Job description",
-                        key=f"match_description_{key}",
-                        icon=":material/description:",
-                        help="View the full job description",
-                    ):
-                        _description_dialog(record)
-            with open_col:
-                if record.get("link"):
-                    st.link_button(
-                        "Open posting",
-                        record["link"],
-                        icon=":material/open_in_new:",
-                        help="Open the original job posting",
-                    )
-            with save_col:
-                if status == storage.MATCH_STATUS_SAVED:
-                    st.caption("Saved")
-                elif status == storage.MATCH_STATUS_APPLIED:
-                    st.caption("Applied")
+            else:
+                st.caption("Not scored")
+        with why_col:
+            if record.get("fit_notes") and st.button(
+                "Why you match",
+                key=f"match_why_{key}",
+                icon=":material/comment:",
+                help="Show the full match explanation",
+            ):
+                _fit_explanation_dialog(record)
+        with desc_col:
+            if record.get("description") and st.button(
+                "Job description",
+                key=f"match_description_{key}",
+                icon=":material/description:",
+                help="View the full job description",
+            ):
+                _description_dialog(record)
+        with open_col:
+            if record.get("link"):
+                st.link_button(
+                    "Open posting",
+                    record["link"],
+                    icon=":material/open_in_new:",
+                    help="Open the original job posting",
+                )
+        with save_col:
+            if status == storage.MATCH_STATUS_SAVED:
+                st.caption("Saved")
+            elif status == storage.MATCH_STATUS_APPLIED:
+                st.caption("Applied")
+            else:
+                if st.button("", key=f"match_save_{key}", icon=":material/bookmark_border:", help="Save job"):
+                    conflict = job_matching.tracked_elsewhere(record)
+                    if conflict:
+                        _conflict_dialog(record, conflict, "save")
+                    else:
+                        try:
+                            saved_ok = job_matching.save_to_saved_jobs(record)
+                        except OSError as exc:
+                            st.error(f"Could not save: {exc}")
+                        else:
+                            if saved_ok:
+                                st.toast(f"Saved {record.get('company') or 'job'} to Saved Jobs.")
+                                st.rerun()
+                            else:
+                                st.error("Couldn't find this match anymore - it may have been removed.")
+        with apply_col:
+            if status == storage.MATCH_STATUS_NEW and st.button(
+                "Add to Applications", key=f"match_apply_{key}", type="primary"
+            ):
+                conflict = job_matching.tracked_elsewhere(record)
+                if conflict:
+                    _conflict_dialog(record, conflict, "apply")
                 else:
-                    if st.button("", key=f"match_save_{key}", icon=":material/bookmark_border:", help="Save job"):
-                        conflict = job_matching.tracked_elsewhere(record)
-                        if conflict:
-                            _conflict_dialog(record, conflict, "save")
+                    try:
+                        applied_ok = job_matching.apply_to_applied_jobs(record)
+                    except OSError as exc:
+                        st.error(f"Could not save: {exc}")
+                    else:
+                        if applied_ok:
+                            st.toast(f"Added {record.get('company') or 'job'} to Applied Positions.")
+                            st.rerun()
                         else:
-                            try:
-                                saved_ok = job_matching.save_to_saved_jobs(record)
-                            except OSError as exc:
-                                st.error(f"Could not save: {exc}")
-                            else:
-                                if saved_ok:
-                                    st.toast(f"Saved {record.get('company') or 'job'} to Saved Jobs.")
-                                    st.rerun()
-                                else:
-                                    st.error("Couldn't find this match anymore - it may have been removed.")
-            with apply_col:
-                if status == storage.MATCH_STATUS_NEW:
-                    if st.button("Add to Applications", key=f"match_apply_{key}", type="primary"):
-                        conflict = job_matching.tracked_elsewhere(record)
-                        if conflict:
-                            _conflict_dialog(record, conflict, "apply")
+                            st.error("Couldn't find this match anymore - it may have been removed.")
+        with dismiss_col:
+            if status == storage.MATCH_STATUS_DISMISSED:
+                if st.button("", key=f"match_restore_{key}", icon=":material/restore:", help="Restore to New"):
+                    try:
+                        restored = job_matching.set_status(record, storage.MATCH_STATUS_NEW)
+                    except OSError as exc:
+                        st.error(f"Could not save: {exc}")
+                    else:
+                        if restored:
+                            st.rerun()
                         else:
-                            try:
-                                applied_ok = job_matching.apply_to_applied_jobs(record)
-                            except OSError as exc:
-                                st.error(f"Could not save: {exc}")
-                            else:
-                                if applied_ok:
-                                    st.toast(f"Added {record.get('company') or 'job'} to Applied Positions.")
-                                    st.rerun()
-                                else:
-                                    st.error("Couldn't find this match anymore - it may have been removed.")
-            with dismiss_col:
-                if status == storage.MATCH_STATUS_DISMISSED:
-                    if st.button("", key=f"match_restore_{key}", icon=":material/restore:", help="Restore to New"):
-                        try:
-                            restored = job_matching.set_status(record, storage.MATCH_STATUS_NEW)
-                        except OSError as exc:
-                            st.error(f"Could not save: {exc}")
-                        else:
-                            if restored:
-                                st.rerun()
-                            else:
-                                st.error("Couldn't find this match anymore - it may have been removed.")
-                elif status == storage.MATCH_STATUS_NEW:
-                    if st.button("", key=f"match_dismiss_{key}", icon=":material/close:", help="Dismiss"):
-                        try:
-                            dismissed = job_matching.set_status(record, storage.MATCH_STATUS_DISMISSED)
-                        except OSError as exc:
-                            st.error(f"Could not save: {exc}")
-                        else:
-                            if dismissed:
-                                st.rerun()
-                            else:
-                                st.error("Couldn't find this match anymore - it may have been removed.")
+                            st.error("Couldn't find this match anymore - it may have been removed.")
+            elif status == storage.MATCH_STATUS_NEW and st.button(
+                "", key=f"match_dismiss_{key}", icon=":material/close:", help="Dismiss"
+            ):
+                try:
+                    dismissed = job_matching.set_status(record, storage.MATCH_STATUS_DISMISSED)
+                except OSError as exc:
+                    st.error(f"Could not save: {exc}")
+                else:
+                    if dismissed:
+                        st.rerun()
+                    else:
+                        st.error("Couldn't find this match anymore - it may have been removed.")
 
 
 def _render_header(profile: dict, unscored: list[dict]) -> None:
@@ -554,12 +553,11 @@ def _render_header(profile: dict, unscored: list[dict]) -> None:
                 disabled=not unscored,
             ):
                 _score(unscored, provider)
-        with info_col:
-            with st.popover("ℹ️", help="About LinkedIn matches"):
-                st.caption(
-                    "LinkedIn recommendations: ask Claude to *find matching jobs*. It browses LinkedIn in "
-                    "your Chrome and adds them here."
-                )
+        with info_col, st.popover("ℹ️", help="About LinkedIn matches"):
+            st.caption(
+                "LinkedIn recommendations: ask Claude to *find matching jobs*. It browses LinkedIn in "
+                "your Chrome and adds them here."
+            )
 
 
 def render() -> None:

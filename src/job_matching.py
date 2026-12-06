@@ -498,7 +498,7 @@ def gmail_alert_candidates(
             link = gmail_client.get_message_link(
                 msg["id"], service=service, company=fields["company"], title=fields["title"]
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any failure reading/parsing one message must not stop the whole scan; see below
             # A real failure reading/parsing this one message (expired
             # token, rate limit, a malformed payload) - not the same as
             # get_message_link's own "no link found in this body" (which

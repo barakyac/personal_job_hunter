@@ -58,7 +58,13 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Run pip-audit
-        run: pip-audit -r requirements.txt
+        # PYSEC-2026-2270 (python-dotenv symlink-following in set_key/unset_key)
+        # is forced by streamlit-oauth==0.1.14's exact pin on python-dotenv==1.0.1 -
+        # there is no newer streamlit-oauth release, and pip's resolver cannot
+        # satisfy a looser python-dotenv constraint alongside that pin. The exploit
+        # needs a local attacker to pre-place a symlink at the .env path with /tmp
+        # on a different filesystem - low risk for this single-user local app.
+        run: pip-audit -r requirements.txt --ignore-vuln PYSEC-2026-2270
 
   secrets-scan:
     runs-on: ubuntu-latest

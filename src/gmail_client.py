@@ -1,4 +1,5 @@
 import base64
+import binascii
 import json
 import os
 import re
@@ -10,6 +11,7 @@ from cryptography.fernet import Fernet
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
+from streamlit.errors import StreamlitSecretNotFoundError
 
 # Read-only scopes only - this client must never be able to send, modify, or
 # delete mail. Do not widen this list, and do not add a send/modify/delete
@@ -118,15 +120,13 @@ class GmailConfigError(GmailError):
     """Invalid input to the in-app Gmail setup form (bad client ID/secret),
     as opposed to a runtime auth problem."""
 
-    pass
-
 
 def _load_persisted_config() -> dict:
     if not config_file().exists():
         return {}
     try:
         return json.loads(config_file().read_text(encoding="utf-8"))
-    except Exception:
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
         return {}
 
 
@@ -134,11 +134,12 @@ def _get_secret(key: str) -> str | None:
     """Read from st.secrets first (the documented way to configure this
     app's OAuth client), then an env var (same pattern as the Anthropic/
     OpenAI keys, and what tests monkeypatch), then the locally-saved config
-    file written by the in-app setup form. st.secrets raises when no
-    secrets.toml exists at all, which just means "not set here"."""
+    file written by the in-app setup form. st.secrets raises
+    StreamlitSecretNotFoundError when no secrets.toml exists at all, which
+    just means "not set here"."""
     try:
         value = st.secrets.get(key)
-    except Exception:
+    except StreamlitSecretNotFoundError:
         value = None
     return value or os.environ.get(key) or _load_persisted_config().get(key)
 
@@ -185,11 +186,11 @@ def is_localhost_request() -> bool:
     try:
         if st.context.ip_address in LOCALHOST_HOSTNAMES:
             return True
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - st.context access outside a real browser session can fail in unpredictable ways; deny by default per the docstring
         pass
     try:
         host = (st.context.headers.get("host") or "").split(":")[0].lower()
-    except Exception:
+    except Exception:  # noqa: BLE001 - same as above
         host = ""
     return host in LOCALHOST_HOSTNAMES
 
@@ -328,7 +329,7 @@ def disconnect() -> None:
         token = creds.refresh_token or creds.token
         if token:
             requests.post(REVOKE_URL, params={"token": token}, timeout=5)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - spans decryption, credential, and network errors; best-effort per the docstring, never blocks clearing local state
         pass
     token_file().unlink(missing_ok=True)
 
@@ -523,7 +524,7 @@ def _decode_body_part(part: dict) -> str:
         return ""
     try:
         return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="ignore")
-    except Exception:
+    except (binascii.Error, TypeError):
         return ""
 
 
@@ -691,7 +692,7 @@ def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> 
     best-effort double-check."""
     try:
         full = service.users().messages().get(userId="me", id=msg_id, format="full").execute()
-    except Exception:
+    except Exception:  # noqa: BLE001 - Gmail API/transport errors of many kinds; best-effort per the docstring above
         return None
     body_text = _extract_body_text(full.get("payload", {}))
     return looks_like_rejection(f"{subject} {body_text}")

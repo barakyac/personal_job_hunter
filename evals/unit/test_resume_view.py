@@ -1,6 +1,6 @@
+import pytest
 from streamlit.testing.v1 import AppTest
 from streamlit.testing.v1.element_tree import AppTestError
-import pytest
 
 from src import storage
 
