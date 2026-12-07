@@ -2,6 +2,7 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from streamlit.testing.v1 import AppTest
 
 from src import chat_view, gmail_client, storage
 
@@ -11,6 +12,16 @@ from src import chat_view, gmail_client, storage
 # from the env var on every call rather than cached at import time.
 _REAL_DATA_DIR = storage.data_dir()
 _REAL_ENV_PATH = chat_view.env_path()
+
+# AppTest.from_function()'s own default_timeout (3s) is tuned for an
+# isolated run - under the full suite's parallel load (or this machine
+# mid-scan) a script that normally finishes in well under a second can miss
+# that window and raise RuntimeError("AppTest script run timed out"), a
+# flake with nothing to do with the test's own assertions. Every call site
+# across evals/unit uses the bare `AppTest.from_function(...)` with no
+# explicit default_timeout, so raising the classmethod's own default here -
+# instead of touching every call site - covers them all.
+AppTest.from_function.__kwdefaults__["default_timeout"] = 15
 
 
 def _snapshot(data_dir: Path) -> dict[str, str]:

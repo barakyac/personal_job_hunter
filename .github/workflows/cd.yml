@@ -1,7 +1,13 @@
 name: CD
 
+# Runs after CI finishes on main, rather than on push directly, so a commit
+# that fails any CI gate (ruff, mypy, pip-audit, gitleaks, hadolint, the 85%
+# coverage floor) can never reach build-and-push - a plain `on: push` here
+# would race CI and could publish :latest from code CI was about to reject.
 on:
-  push:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [main]
 
 permissions:
@@ -11,8 +17,22 @@ permissions:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    # Pauses here for manual approval (configured as a required reviewer on
+    # this GitHub Environment) before the image is built and pushed.
+    environment: ghcr-publish
+    # workflow_run's `branches:` filter matches the triggering run's head
+    # branch, not the base repo - a fork whose own branch is named `main`
+    # would otherwise pass it. Restricting to the `push` event and to CI
+    # runs whose head repo is this one keeps a fork PR from ever reaching
+    # a job that holds packages:write and GITHUB_TOKEN.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - uses: actions/setup-python@v5
         with:
@@ -45,6 +65,6 @@ jobs:
           push: true
           tags: |
             ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+            ghcr.io/${{ github.repository }}:${{ github.event.workflow_run.head_sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

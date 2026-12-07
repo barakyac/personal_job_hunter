@@ -14,3 +14,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+
+  # Keeps .pre-commit-config.yaml's pinned `rev:` values (e.g. ruff-pre-commit)
+  # in step with the pip-ecosystem bumps above, so local pre-commit and CI
+  # don't drift apart over time.
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "weekly"

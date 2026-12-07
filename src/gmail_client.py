@@ -134,11 +134,14 @@ def _get_secret(key: str) -> str | None:
     app's OAuth client), then an env var (same pattern as the Anthropic/
     OpenAI keys, and what tests monkeypatch), then the locally-saved config
     file written by the in-app setup form. st.secrets raises
-    StreamlitSecretNotFoundError when no secrets.toml exists at all, which
-    just means "not set here"."""
+    StreamlitSecretNotFoundError when no secrets.toml exists at all, and a
+    bare PermissionError when secrets.toml exists but isn't readable - both
+    just mean "not set here". A plainer OSError (disk I/O error, corrupted
+    or flaky filesystem) is a different, real problem and is left to
+    propagate rather than silently read as "unconfigured"."""
     try:
         value = st.secrets.get(key)
-    except StreamlitSecretNotFoundError:
+    except (StreamlitSecretNotFoundError, PermissionError):
         value = None
     return value or os.environ.get(key) or _load_persisted_config().get(key)
 

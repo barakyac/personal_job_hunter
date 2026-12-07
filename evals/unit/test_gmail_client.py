@@ -203,6 +203,41 @@ def test_secrets_take_priority_over_env_vars(monkeypatch):
     assert gmail_client.client_id() == "from-secrets"
 
 
+class _RaisingSecrets:
+    """Stands in for st.secrets when reading secrets.toml fails - either
+    because it doesn't exist (StreamlitSecretNotFoundError) or because it
+    exists but can't be read, e.g. bad permissions (OSError)."""
+
+    def __init__(self, to_raise: Exception):
+        self._to_raise = to_raise
+
+    def get(self, _key):
+        raise self._to_raise
+
+
+def test_get_secret_falls_through_env_when_secrets_file_missing(monkeypatch):
+    monkeypatch.setattr(
+        gmail_client.st,
+        "secrets",
+        _RaisingSecrets(gmail_client.StreamlitSecretNotFoundError("no secrets.toml")),
+    )
+    monkeypatch.setenv(gmail_client.CLIENT_ID_ENV_VAR, "from-env")
+
+    assert gmail_client.client_id() == "from-env"
+
+
+def test_get_secret_falls_through_env_when_secrets_file_unreadable(monkeypatch):
+    """Streamlit's own Secrets._parse_toml_file raises a bare PermissionError
+    (an OSError) when secrets.toml exists but can't be read, distinct from
+    StreamlitSecretNotFoundError's "doesn't exist at all" case - _get_secret
+    must degrade the same way for both instead of crashing every page that
+    calls client_id()/client_secret()/redirect_uri()/token_encryption_key()."""
+    monkeypatch.setattr(gmail_client.st, "secrets", _RaisingSecrets(PermissionError("denied")))
+    monkeypatch.setenv(gmail_client.CLIENT_ID_ENV_VAR, "from-env")
+
+    assert gmail_client.client_id() == "from-env"
+
+
 def test_redirect_uri_defaults_when_not_configured():
     assert gmail_client.redirect_uri() == gmail_client.DEFAULT_REDIRECT_URI
 
@@ -944,6 +979,32 @@ def test_load_persisted_config_ignores_corrupt_config_file():
     assert gmail_client._load_persisted_config() == {}
     assert gmail_client.client_id() is None
     assert not gmail_client.is_app_configured()
+
+
+def test_load_persisted_config_ignores_unreadable_config_file(monkeypatch):
+    """Covers the OSError branch of _load_persisted_config's narrowed except
+    tuple, previously untested - a typo dropping OSError from that tuple
+    would crash client_id()/is_app_configured() instead of degrading to {}."""
+    gmail_client.data_dir().mkdir(parents=True, exist_ok=True)
+    gmail_client.config_file().write_text("{}", encoding="utf-8")
+
+    def _raise_os_error(*_args, **_kwargs):
+        raise OSError("denied")
+
+    monkeypatch.setattr(gmail_client.Path, "read_text", _raise_os_error)
+
+    assert gmail_client._load_persisted_config() == {}
+    assert gmail_client.client_id() is None
+
+
+def test_load_persisted_config_ignores_undecodable_config_file():
+    """Covers the UnicodeDecodeError branch of _load_persisted_config's
+    narrowed except tuple, previously untested."""
+    gmail_client.data_dir().mkdir(parents=True, exist_ok=True)
+    gmail_client.config_file().write_bytes(b"\xff\xfe\x00\x01")
+
+    assert gmail_client._load_persisted_config() == {}
+    assert gmail_client.client_id() is None
 
 
 def test_has_persisted_config_false_when_never_saved():
