@@ -20,6 +20,16 @@ jobs:
     # Pauses here for manual approval (configured as a required reviewer on
     # this GitHub Environment) before the image is built and pushed.
     environment: ghcr-publish
+    # Two pushes to main close together each start their own CD run, each
+    # pausing independently for manual approval above - approving (or just
+    # finishing) them out of order would push :latest last from the OLDER
+    # commit. This group serializes runs so only one build-and-push is ever
+    # in flight at a time; the "Determine tags" step below is the second,
+    # belt-and-suspenders guard that skips the :latest tag outright if this
+    # commit is no longer main's tip by the time it actually runs.
+    concurrency:
+      group: ghcr-publish
+      cancel-in-progress: false
     # workflow_run's `branches:` filter matches the triggering run's head
     # branch, not the base repo - a fork whose own branch is named `main`
     # would otherwise pass it. Restricting to the `push` event and to CI
@@ -58,13 +68,22 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Determine tags (skip :latest if main has moved past this commit)
+        id: tags
+        run: |
+          current_main="$(git ls-remote origin refs/heads/main | cut -f1)"
+          sha_tag="ghcr.io/${{ github.repository }}:${{ github.event.workflow_run.head_sha }}"
+          if [ "$current_main" = "${{ github.event.workflow_run.head_sha }}" ]; then
+            echo "tags=ghcr.io/${{ github.repository }}:latest,$sha_tag" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=$sha_tag" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.event.workflow_run.head_sha }}
+          tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

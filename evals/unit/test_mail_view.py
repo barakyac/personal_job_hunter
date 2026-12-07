@@ -632,6 +632,46 @@ def test_shows_setup_form_when_not_configured_and_on_localhost(monkeypatch):
     assert not any("app owner" in e.value for e in at.error)
 
 
+def test_broken_secrets_file_warns_localhost_operator_instead_of_setup_form(monkeypatch):
+    """A secrets.toml that exists but couldn't be read must not look like
+    "never configured" to the operator - see
+    gmail_client.has_broken_secrets_file()/_render_connect_section."""
+    monkeypatch.setattr(gmail_client, "is_localhost_request", lambda: True)
+    monkeypatch.setattr(
+        gmail_client, "has_broken_secrets_file", lambda: "secrets.toml exists but couldn't be read: denied"
+    )
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button())
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert not at.text_input  # setup form is not shown
+    assert any("secrets.toml couldn't be read" in e.value for e in at.error)
+    assert any("denied" in e.value for e in at.error)
+
+
+def test_broken_secrets_file_detail_hidden_from_non_localhost_visitor(monkeypatch):
+    """The broken-secrets detail (which can include a filesystem path) must
+    stay behind the same is_localhost_request() gate as the setup form -
+    a remote visitor gets only the generic "not available" message."""
+    monkeypatch.setattr(gmail_client, "is_localhost_request", lambda: False)
+    monkeypatch.setattr(
+        gmail_client, "has_broken_secrets_file", lambda: "secrets.toml exists but couldn't be read: denied"
+    )
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button())
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert any("app owner" in e.value for e in at.error)
+    assert not any("secrets.toml" in e.value for e in at.error)
+    assert not any("denied" in e.value for e in at.error)
+
+
 def test_setup_form_hidden_from_non_localhost_visitor(monkeypatch):
     monkeypatch.setattr(gmail_client, "is_localhost_request", lambda: False)
     from src import mail_view

@@ -129,20 +129,66 @@ def _load_persisted_config() -> dict:
         return {}
 
 
+# Set by _get_secret() when the last read found a secrets.toml (or a
+# secrets directory) that *exists* but is broken - bad permissions,
+# malformed TOML, or non-UTF-8 content - as opposed to no secrets file
+# existing at all. Read by has_broken_secrets_file() so the UI can warn the
+# operator instead of showing the same "not configured yet" screen a
+# first-time setup would get; see that function's docstring.
+_secrets_file_error: str | None = None
+
+
+def has_broken_secrets_file() -> str | None:
+    """None if the last _get_secret() call found no problem (including
+    "hasn't run yet"); otherwise a human-readable reason a secrets.toml (or
+    secrets directory) exists but couldn't be used. Distinct from
+    is_app_configured() returning False for the ordinary "no secrets.toml at
+    all, OAuth not set up yet" case."""
+    return _secrets_file_error
+
+
 def _get_secret(key: str) -> str | None:
     """Read from st.secrets first (the documented way to configure this
     app's OAuth client), then an env var (same pattern as the Anthropic/
     OpenAI keys, and what tests monkeypatch), then the locally-saved config
-    file written by the in-app setup form. st.secrets raises
-    StreamlitSecretNotFoundError when no secrets.toml exists at all, and a
-    bare PermissionError when secrets.toml exists but isn't readable - both
-    just mean "not set here". A plainer OSError (disk I/O error, corrupted
-    or flaky filesystem) is a different, real problem and is left to
-    propagate rather than silently read as "unconfigured"."""
+    file written by the in-app setup form.
+
+    st.secrets.get() can fail in two meaningfully different ways, which
+    this function must not collapse into one:
+    - No secrets.toml (or secrets directory) exists at all -
+      StreamlitSecretNotFoundError with error_id "no-secrets-found" (or no
+      error_id, for a plain hand-constructed instance as tests use). This
+      just means "not set here" - fall through silently, same as always.
+    - One exists but is broken: a bare PermissionError (unreadable file), a
+      StreamlitSecretNotFoundError with any other error_id (Streamlit raises
+      this same type for a TOML parse error - error_id
+      "failed-parsing-secrets-file" - and for a bad secrets-directory layout),
+      or a UnicodeDecodeError (non-UTF-8 content, which Streamlit doesn't
+      catch at all). That's a real misconfiguration the operator should
+      learn about, not something to read as "unconfigured" and point them
+      at re-entering OAuth credentials for - record it via
+      has_broken_secrets_file() and still fall through to env var /
+      persisted config so one broken secret doesn't crash every page.
+
+    A plainer OSError (disk I/O error, corrupted or flaky filesystem) is yet
+    another, different problem and is left to propagate rather than
+    silently read as either of the above.
+    """
+    global _secrets_file_error
     try:
         value = st.secrets.get(key)
-    except (StreamlitSecretNotFoundError, PermissionError):
+    except StreamlitSecretNotFoundError as exc:
+        if getattr(exc, "error_id", None) in (None, "no-secrets-found"):
+            value = None
+            _secrets_file_error = None
+        else:
+            _secrets_file_error = str(exc)
+            value = None
+    except (PermissionError, UnicodeDecodeError) as exc:
+        _secrets_file_error = f"secrets.toml exists but couldn't be read: {exc}"
         value = None
+    else:
+        _secrets_file_error = None
     return value or os.environ.get(key) or _load_persisted_config().get(key)
 
 

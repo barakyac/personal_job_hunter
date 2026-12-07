@@ -238,6 +238,73 @@ def test_get_secret_falls_through_env_when_secrets_file_unreadable(monkeypatch):
     assert gmail_client.client_id() == "from-env"
 
 
+def test_get_secret_flags_unreadable_secrets_file_as_broken_not_unconfigured(monkeypatch):
+    """A PermissionError must still be distinguished, via
+    has_broken_secrets_file(), from the ordinary "no secrets.toml at all"
+    case above - otherwise the operator sees the same "not set up yet"
+    message a true first-time setup would get, with no sign their existing
+    secrets.toml is broken (see mail_view._render_connect_section)."""
+    monkeypatch.setattr(gmail_client.st, "secrets", _RaisingSecrets(PermissionError("denied")))
+
+    assert gmail_client.has_broken_secrets_file() is None
+    gmail_client.client_id()
+    assert gmail_client.has_broken_secrets_file() == "secrets.toml exists but couldn't be read: denied"
+
+
+def test_get_secret_flags_malformed_toml_as_broken():
+    """Streamlit raises StreamlitSecretNotFoundError (not some other type)
+    for a TOML parse error too, with error_id "failed-parsing-secrets-file"
+    distinguishing it from the "no secrets.toml at all" case, which has
+    error_id "no-secrets-found" (or none, for the plain hand-constructed
+    instance the sibling test above uses). _get_secret must key off that
+    error_id, not just the exception type, or a malformed file is silently
+    read as "not configured" instead of being flagged as broken."""
+    exc = gmail_client.StreamlitSecretNotFoundError(
+        "Error parsing secrets file: bad syntax",
+        error_id="failed-parsing-secrets-file",
+    )
+
+    class _RaisingSecretsWithErrorId:
+        def get(self, _key):
+            raise exc
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(gmail_client.st, "secrets", _RaisingSecretsWithErrorId())
+        gmail_client.client_id()
+        assert gmail_client.has_broken_secrets_file() == str(exc)
+
+
+def test_get_secret_flags_non_utf8_secrets_file_as_broken_instead_of_crashing(monkeypatch):
+    """Streamlit's own secrets parser doesn't catch UnicodeDecodeError (it
+    only wraps FileNotFoundError and TOML parse errors) - a non-UTF-8
+    secrets.toml raises it straight through st.secrets.get(). Before this
+    was handled, every page calling client_id()/client_secret()/etc. would
+    crash instead of degrading like the other broken-file cases above."""
+    monkeypatch.setattr(
+        gmail_client.st,
+        "secrets",
+        _RaisingSecrets(UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")),
+    )
+    monkeypatch.setenv(gmail_client.CLIENT_ID_ENV_VAR, "from-env")
+
+    assert gmail_client.client_id() == "from-env"
+    assert gmail_client.has_broken_secrets_file() is not None
+
+
+def test_get_secret_clears_broken_flag_once_secrets_read_succeeds(monkeypatch):
+    """has_broken_secrets_file() reflects the *last* _get_secret() call, not
+    a sticky flag from an earlier one - otherwise a transient failure (e.g.
+    a file briefly unreadable mid-edit) would keep warning the operator
+    after the real problem is gone."""
+    monkeypatch.setattr(gmail_client.st, "secrets", _RaisingSecrets(PermissionError("denied")))
+    gmail_client.client_id()
+    assert gmail_client.has_broken_secrets_file() is not None
+
+    monkeypatch.setattr(gmail_client.st, "secrets", {gmail_client.CLIENT_ID_ENV_VAR: "from-secrets"})
+    gmail_client.client_id()
+    assert gmail_client.has_broken_secrets_file() is None
+
+
 def test_redirect_uri_defaults_when_not_configured():
     assert gmail_client.redirect_uri() == gmail_client.DEFAULT_REDIRECT_URI
 

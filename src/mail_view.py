@@ -166,7 +166,20 @@ def _render_connect_section() -> None:
     st.subheader("Connect Gmail")
     if not gmail_client.is_app_configured():
         if gmail_client.is_localhost_request():
-            _render_setup_form()
+            secrets_error = gmail_client.has_broken_secrets_file()
+            if secrets_error:
+                # Distinct from the setup form below: a secrets.toml exists
+                # but couldn't be read (bad permissions, malformed TOML, bad
+                # encoding) - telling the operator this is broken, instead of
+                # showing the same first-time-setup form they'd see with no
+                # secrets.toml at all, is the whole point of
+                # gmail_client.has_broken_secrets_file(). Detail (which can
+                # include a filesystem path) is only ever shown here, behind
+                # the same is_localhost_request() gate as the setup form
+                # itself - never to the generic remote-visitor message below.
+                st.error(f"Gmail setup's secrets.toml couldn't be read: {secrets_error}")
+            else:
+                _render_setup_form()
         else:
             st.error(
                 "Gmail sign-in isn't available yet - the app owner needs to set it up "
