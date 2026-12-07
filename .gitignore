@@ -11,3 +11,4 @@ data/*
 data-backup/
 .pytest_cache/
 .boost/
+.coverage

@@ -48,7 +48,7 @@ if st.button(f"Calculate fit (Ollama {ollama_client.DEFAULT_MODEL})", key="calc_
     ...
     for n, i in enumerate(targets):
         ...
-        storage.save_saved(records)   # saved incrementally, not just at the end
+        storage.save_saved(records)  # saved incrementally, not just at the end
         progress.progress((n + 1) / len(targets))
     st.rerun()
 ```

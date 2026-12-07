@@ -378,9 +378,7 @@ def render_top_nav(current_page: str) -> None:
         # one allowed to grow, so the logo/nav tabs stay grouped on the
         # left and Ask Assistant/Settings stay flush right, fully visible,
         # regardless of viewport width.
-        cols = st.columns(
-            [1.3] + [0.72] * len(NAV_PAGES) + [4, 1.1, 0.5], gap="small", vertical_alignment="center"
-        )
+        cols = st.columns([1.3] + [0.72] * len(NAV_PAGES) + [4, 1.1, 0.5], gap="small", vertical_alignment="center")
         with cols[0]:
             st.markdown('<div class="jh-logo">🧭 Job Hunter</div>', unsafe_allow_html=True)
         for i, page in enumerate(NAV_PAGES):
@@ -428,7 +426,6 @@ def page_header(title: str, caption: str = "", primary_label: str | None = None,
             st.caption(caption)
     clicked = False
     if primary_label:
-        with action_col:
-            with st.container(key=f"jh-header-action-{primary_key}"):
-                clicked = st.button(primary_label, key=primary_key, type="primary")
+        with action_col, st.container(key=f"jh-header-action-{primary_key}"):
+            clicked = st.button(primary_label, key=primary_key, type="primary")
     return clicked

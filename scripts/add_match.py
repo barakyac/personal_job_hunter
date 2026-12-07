@@ -18,6 +18,7 @@ alone, so a posting with neither key defaults to Unknown:
 
     python scripts/add_match.py --source google --json data/agent/matches.json
 """
+
 import argparse
 import datetime as dt
 import json
@@ -46,17 +47,20 @@ def main(argv: list[str] | None = None) -> dict:
     parser.add_argument("--description", default="")
     parser.add_argument("--detail", default="", help="where it was found, e.g. a search query")
     parser.add_argument(
-        "--confirmed-open", action="store_true",
+        "--confirmed-open",
+        action="store_true",
         help="you personally opened this single --company/--link job and confirmed it's still accepting "
-             "applications - stamps it Open with today's date. Without this, it's Unknown (never inferred "
-             "from --source). Only applies to a single job given via --company/--link, not --json - set "
-             "posting_status/posting_checked_at directly on whichever JSON objects you've confirmed instead.",
+        "applications - stamps it Open with today's date. Without this, it's Unknown (never inferred "
+        "from --source). Only applies to a single job given via --company/--link, not --json - set "
+        "posting_status/posting_checked_at directly on whichever JSON objects you've confirmed instead.",
     )
     args = parser.parse_args(argv)
 
     if args.confirmed_open and args.json:
-        parser.error("--confirmed-open only applies to a single job via --company/--link, not --json - set "
-                     "posting_status/posting_checked_at directly on the JSON objects you've confirmed instead")
+        parser.error(
+            "--confirmed-open only applies to a single job via --company/--link, not --json - set "
+            "posting_status/posting_checked_at directly on the JSON objects you've confirmed instead"
+        )
 
     if args.json:
         try:
@@ -66,10 +70,17 @@ def main(argv: list[str] | None = None) -> dict:
         if not isinstance(jobs, list):
             parser.error("--json must contain a list of job objects")
     elif args.company or args.link:
-        jobs = [{
-            "company": args.company, "title": args.title, "link": args.link, "location": args.location,
-            "salary": args.salary, "description": args.description, "source_detail": args.detail,
-        }]
+        jobs = [
+            {
+                "company": args.company,
+                "title": args.title,
+                "link": args.link,
+                "location": args.location,
+                "salary": args.salary,
+                "description": args.description,
+                "source_detail": args.detail,
+            }
+        ]
         if args.confirmed_open:
             jobs[0]["posting_status"] = storage.POSTING_STATUS_OPEN
             jobs[0]["posting_checked_at"] = dt.date.today().isoformat()

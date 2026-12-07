@@ -37,7 +37,7 @@ def _already_tracked_warning(company: str, result: dict) -> str:
     if result["already_tracked_in"] == "saved":
         return (
             f"{company} is already tracked in Saved Jobs - not added again. "
-            "Use \"Mark applied\" on its Saved Jobs row instead of adding a new entry here."
+            'Use "Mark applied" on its Saved Jobs row instead of adding a new entry here.'
         )
     bucket = _ALREADY_TRACKED_BUCKETS.get(result["already_tracked_in"], "already tracked")
     return f"{company} is already tracked in {bucket} - not added again."
@@ -101,11 +101,11 @@ def _render_completed() -> None:
                 st.markdown(
                     layout.company_mark(r.get("company", ""))
                     + f'<span style="font-weight:700;">{r.get("company") or "Unknown company"}</span>'
-                    + f' - {r.get("title") or "Untitled"}',
+                    + f" - {r.get('title') or 'Untitled'}",
                     unsafe_allow_html=True,
                 )
             with cols[1]:
-                color = storage.STATUS_COLORS.get(r.get("status"), "#898781")
+                color = storage.STATUS_COLORS.get(str(r.get("status") or ""), "#898781")
                 st.markdown(
                     f'<span class="jh-badge" style="background:{color}22;color:{color};">{r.get("status")}</span>',
                     unsafe_allow_html=True,
@@ -130,8 +130,7 @@ def render() -> None:
 
     active_applied = storage.load_applied()
     stage_counts = {
-        s: sum(1 for r in active_applied if (r.get("status") or "Applied") == s)
-        for s in storage.PIPELINE_STATUSES
+        s: sum(1 for r in active_applied if (r.get("status") or "Applied") == s) for s in storage.PIPELINE_STATUSES
     }
     any_stage_empty = any(c == 0 for c in stage_counts.values())
 
@@ -142,8 +141,11 @@ def render() -> None:
     toolbar = st.columns([1.1, 1.0, 1.7, 3.2], gap="small", vertical_alignment="center")
     with toolbar[0]:
         tab = st.segmented_control(
-            "Status", ["Active", "Completed"], default="Active",
-            key="applications_status_tab", label_visibility="collapsed",
+            "Status",
+            ["Active", "Completed"],
+            default="Active",
+            key="applications_status_tab",
+            label_visibility="collapsed",
         )
         tab = tab or "Active"
 
@@ -151,16 +153,17 @@ def render() -> None:
     hide_empty = False
     if tab == "Active":
         with toolbar[1]:
-            view = st.segmented_control(
-                "View", ["Board", "Table"], default="Board",
-                key="applications_view_mode", label_visibility="collapsed",
+            raw_view = st.segmented_control(
+                "View",
+                ["Board", "Table"],
+                default="Board",
+                key="applications_view_mode",
+                label_visibility="collapsed",
             )
-            view = view or "Board"
+            view = raw_view or "Board"
         if view == "Board" and any_stage_empty:
             with toolbar[2]:
-                hide_empty = st.toggle(
-                    "Hide empty stages", value=False, key="applications_hide_empty_stages"
-                )
+                hide_empty = st.toggle("Hide empty stages", value=False, key="applications_hide_empty_stages")
 
     if tab == "Completed":
         _render_completed()

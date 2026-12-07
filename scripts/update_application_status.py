@@ -17,6 +17,7 @@ the status:
 
     python scripts/update_application_status.py --company Acme --status Rejected --force
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -33,13 +34,18 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--link", default="")
     parser.add_argument("--status", required=True, choices=storage.STATUS_OPTIONS)
     parser.add_argument(
-        "--force", action="store_true",
+        "--force",
+        action="store_true",
         help="promote a Matched or Saved posting into Applied Positions first, if it isn't tracked there yet",
     )
     args = parser.parse_args(argv)
 
     ok = job_matching.set_application_status(
-        args.company, args.status, title=args.title, link=args.link, force=args.force,
+        args.company,
+        args.status,
+        title=args.title,
+        link=args.link,
+        force=args.force,
     )
     if not ok:
         hint = "" if args.force else " (pass --force to promote it from Matched/Saved first)"

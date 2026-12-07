@@ -10,6 +10,7 @@ from cryptography.fernet import Fernet
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
+from streamlit.errors import StreamlitSecretNotFoundError
 
 # Read-only scopes only - this client must never be able to send, modify, or
 # delete mail. Do not widen this list, and do not add a send/modify/delete
@@ -37,6 +38,7 @@ DEFAULT_REDIRECT_URI = "http://localhost:8501"
 # Must be a Fernet key, e.g. generated with:
 #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 TOKEN_ENCRYPTION_KEY_ENV_VAR = "GMAIL_TOKEN_ENCRYPTION_KEY"
+
 
 def data_dir() -> Path:
     """Resolved fresh on every call, like src/storage.py's data_dir() of the
@@ -117,28 +119,76 @@ class GmailConfigError(GmailError):
     """Invalid input to the in-app Gmail setup form (bad client ID/secret),
     as opposed to a runtime auth problem."""
 
-    pass
-
 
 def _load_persisted_config() -> dict:
     if not config_file().exists():
         return {}
     try:
         return json.loads(config_file().read_text(encoding="utf-8"))
-    except Exception:
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
         return {}
+
+
+# Set by _get_secret() when the last read found a secrets.toml (or a
+# secrets directory) that *exists* but is broken - bad permissions,
+# malformed TOML, or non-UTF-8 content - as opposed to no secrets file
+# existing at all. Read by has_broken_secrets_file() so the UI can warn the
+# operator instead of showing the same "not configured yet" screen a
+# first-time setup would get; see that function's docstring.
+_secrets_file_error: str | None = None
+
+
+def has_broken_secrets_file() -> str | None:
+    """None if the last _get_secret() call found no problem (including
+    "hasn't run yet"); otherwise a human-readable reason a secrets.toml (or
+    secrets directory) exists but couldn't be used. Distinct from
+    is_app_configured() returning False for the ordinary "no secrets.toml at
+    all, OAuth not set up yet" case."""
+    return _secrets_file_error
 
 
 def _get_secret(key: str) -> str | None:
     """Read from st.secrets first (the documented way to configure this
     app's OAuth client), then an env var (same pattern as the Anthropic/
     OpenAI keys, and what tests monkeypatch), then the locally-saved config
-    file written by the in-app setup form. st.secrets raises when no
-    secrets.toml exists at all, which just means "not set here"."""
+    file written by the in-app setup form.
+
+    st.secrets.get() can fail in two meaningfully different ways, which
+    this function must not collapse into one:
+    - No secrets.toml (or secrets directory) exists at all -
+      StreamlitSecretNotFoundError with error_id "no-secrets-found" (or no
+      error_id, for a plain hand-constructed instance as tests use). This
+      just means "not set here" - fall through silently, same as always.
+    - One exists but is broken: a bare PermissionError (unreadable file), a
+      StreamlitSecretNotFoundError with any other error_id (Streamlit raises
+      this same type for a TOML parse error - error_id
+      "failed-parsing-secrets-file" - and for a bad secrets-directory layout),
+      or a UnicodeDecodeError (non-UTF-8 content, which Streamlit doesn't
+      catch at all). That's a real misconfiguration the operator should
+      learn about, not something to read as "unconfigured" and point them
+      at re-entering OAuth credentials for - record it via
+      has_broken_secrets_file() and still fall through to env var /
+      persisted config so one broken secret doesn't crash every page.
+
+    A plainer OSError (disk I/O error, corrupted or flaky filesystem) is yet
+    another, different problem and is left to propagate rather than
+    silently read as either of the above.
+    """
+    global _secrets_file_error
     try:
         value = st.secrets.get(key)
-    except Exception:
+    except StreamlitSecretNotFoundError as exc:
+        if getattr(exc, "error_id", None) in (None, "no-secrets-found"):
+            value = None
+            _secrets_file_error = None
+        else:
+            _secrets_file_error = str(exc)
+            value = None
+    except (PermissionError, UnicodeDecodeError) as exc:
+        _secrets_file_error = f"secrets.toml exists but couldn't be read: {exc}"
         value = None
+    else:
+        _secrets_file_error = None
     return value or os.environ.get(key) or _load_persisted_config().get(key)
 
 
@@ -176,19 +226,46 @@ def is_connected() -> bool:
 
 def is_localhost_request() -> bool:
     """Whether the current browser session is connecting from the same
-    machine this app is running on. Gates the in-app Gmail setup form so a
-    visitor to a deployed copy of this app can't (re)configure its OAuth
-    client - only an operator sitting at the machine running it can.
-    Defaults to False (deny) whenever this can't be determined, e.g.
-    outside a real browser session."""
+    machine this app is running on. Gates the in-app Gmail setup form (and
+    the Gmail reset control on an already-configured one) so a visitor to a
+    deployed copy of this app can't (re)configure its OAuth client - only
+    an operator sitting at the machine running it can. Defaults to False
+    (deny) whenever this can't be determined, e.g. outside a real browser
+    session.
+
+    KNOWN LIMIT, not introduced or fixed by this exception-handling pass:
+    Streamlit's st.context.ip_address returns None (never the literal
+    string "localhost"/"127.0.0.1"/"::1") for a real loopback connection,
+    so the `ip_address in LOCALHOST_HOSTNAMES` check below can never be
+    True for an actual local operator - this function's real behavior is
+    driven entirely by the client-supplied `Host` header fallback, which
+    isn't a network-origin fact and could in principle be spoofed by a
+    remote visitor unless something in front of this app validates it.
+    Fixing this needs a non-spoofable signal (e.g. checking the server's
+    own bind address, or an operator-set local sentinel), not just
+    correcting the None comparison - None can also mean "no client context
+    at all," so naively treating None as "is localhost" would fail open
+    instead of closed in that case."""
     try:
         if st.context.ip_address in LOCALHOST_HOSTNAMES:
             return True
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - st.context access outside a real browser session can fail in unpredictable ways; deny by default per the docstring
+        # Deliberately silent, not just best-effort: this runs on every Mail
+        # Inbox page load, both before a connection exists (gating the setup
+        # form, see _render_connect_section) and after one exists (gating
+        # the reset control, see _render_reset_setup_control) - there's no
+        # safe surface to report a failure to either way, since the visitor
+        # themselves is exactly who this check is evaluating (a caption here
+        # would just tell an untrusted remote visitor their request failed
+        # this check), and this project has no logging to send it to
+        # instead. Denying when this can't be determined is still the right
+        # default for *this* exception-handling decision; it does not by
+        # itself make the overall check reliable on the allow side - see
+        # this function's own docstring for a known, pre-existing limit.
         pass
     try:
         host = (st.context.headers.get("host") or "").split(":")[0].lower()
-    except Exception:
+    except Exception:  # noqa: BLE001 - same as above
         host = ""
     return host in LOCALHOST_HOSTNAMES
 
@@ -226,7 +303,7 @@ def save_oauth_config(raw_client_id: str, raw_client_secret: str) -> None:
 
 
 def clear_oauth_config() -> None:
-    """"Reset Gmail setup": clear the locally-saved OAuth client config and
+    """ "Reset Gmail setup": clear the locally-saved OAuth client config and
     any saved token, since a token is only usable with the client/key it
     was created under. Leaves st.secrets/env-based config (a real deployed
     setup) untouched - there's nothing in config_file() to clear in that
@@ -266,8 +343,8 @@ def save_token(token: dict) -> None:
     if not refresh_token:
         raise GmailAuthError(
             "Google didn't return a refresh token. Remove this app's access on the Google "
-            "Account permissions page (myaccount.google.com/permissions), then try \"Connect "
-            "with Google\" again."
+            'Account permissions page (myaccount.google.com/permissions), then try "Connect '
+            'with Google" again.'
         )
     creds = Credentials(
         token=token.get("access_token"),
@@ -285,9 +362,7 @@ EXPIRED_CONNECTION_MESSAGE = 'Your Gmail connection expired, click "Connect with
 
 def _load_credentials() -> Credentials:
     if not token_file().exists():
-        raise GmailAuthError(
-            "Gmail isn't connected yet. Click \"Connect with Google\" on the Mail Inbox page."
-        )
+        raise GmailAuthError('Gmail isn\'t connected yet. Click "Connect with Google" on the Mail Inbox page.')
     fernet = _fernet()
     try:
         info = json.loads(fernet.decrypt(token_file().read_bytes()).decode("utf-8"))
@@ -329,7 +404,7 @@ def disconnect() -> None:
         token = creds.refresh_token or creds.token
         if token:
             requests.post(REVOKE_URL, params={"token": token}, timeout=5)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - spans decryption, credential, and network errors; best-effort per the docstring, never blocks clearing local state
         pass
     token_file().unlink(missing_ok=True)
 
@@ -524,7 +599,14 @@ def _decode_body_part(part: dict) -> str:
         return ""
     try:
         return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="ignore")
-    except Exception:
+    except (ValueError, TypeError):
+        # ValueError covers binascii.Error (bad padding/alphabet) as well as
+        # the plain ValueError urlsafe_b64decode raises for a non-ASCII str
+        # ("string argument should contain only ASCII characters") - Gmail
+        # API data is normally clean base64url, but this is attacker/email-
+        # controlled content, so a malformed value must degrade to "" here
+        # rather than crash the caller (get_message_link / the rejection
+        # full-body recheck both call this outside their own try blocks).
         return ""
 
 
@@ -582,7 +664,7 @@ def _anchor_positions(body_lower: str, text: str) -> list[int]:
     return [
         m.start()
         for m in re.finditer(re.escape(text), body_lower)
-        if not any(marker in body_lower[max(0, m.start() - 60): m.end() + 20] for marker in _ANCHOR_EXCLUDE_MARKERS)
+        if not any(marker in body_lower[max(0, m.start() - 60) : m.end() + 20] for marker in _ANCHOR_EXCLUDE_MARKERS)
     ]
 
 
@@ -675,7 +757,7 @@ def get_message_link(msg_id: str, service=None, company: str = "", title: str = 
     return _best_job_link(_extract_body_text(msg.get("payload", {})), company, title)
 
 
-def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> bool | None:
+def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> tuple[bool | None, str | None]:
     """looks_like_rejection on subject+snippet alone can miss a real
     rejection: Gmail's snippet is a ~200-char preview, and the one real
     rejection email seen live so far opens with a paragraph of thank-you
@@ -687,15 +769,19 @@ def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> 
     truncated preview. The decoded body is used for this one boolean and
     discarded immediately after - never stored or returned - the same
     guarantee get_message_link makes for the body text it reads.
-    Returns None (meaning: keep whatever the snippet already said) if the
-    extra fetch itself fails, rather than failing the whole scan over a
-    best-effort double-check."""
+    Returns (confirmed, error) - confirmed is None (meaning: keep whatever
+    the snippet already said) if the extra fetch itself fails, rather than
+    failing the whole scan over a best-effort double-check; error then
+    carries why, so the caller can record that the double-check didn't
+    happen instead of this looking identical to "double-checked, still not
+    a rejection" - the exact silent-failure shape this function exists to
+    avoid in the first place."""
     try:
         full = service.users().messages().get(userId="me", id=msg_id, format="full").execute()
-    except Exception:
-        return None
+    except Exception as exc:  # noqa: BLE001 - Gmail API/transport errors of many kinds; best-effort per the docstring above
+        return None, str(exc)
     body_text = _extract_body_text(full.get("payload", {}))
-    return looks_like_rejection(f"{subject} {body_text}")
+    return looks_like_rejection(f"{subject} {body_text}"), None
 
 
 def search_messages(query: str, service=None, max_results: int = 5) -> list[dict]:
@@ -709,12 +795,7 @@ def search_messages(query: str, service=None, max_results: int = 5) -> list[dict
         return []
     service = service or get_service()
     try:
-        result = (
-            service.users()
-            .messages()
-            .list(userId="me", q=query, maxResults=max_results)
-            .execute()
-        )
+        result = service.users().messages().list(userId="me", q=query, maxResults=max_results).execute()
     except Exception as exc:
         raise GmailError(f"Gmail search failed: {exc}") from exc
 
@@ -736,8 +817,10 @@ def search_messages(query: str, service=None, max_results: int = 5) -> list[dict
             raise GmailError(f"Could not read message {item['id']}: {exc}") from exc
         parsed = _parse_message(msg)
         if not parsed["looks_like_rejection"]:
-            confirmed = _recheck_rejection_against_full_body(parsed["id"], parsed["subject"], service)
+            confirmed, recheck_error = _recheck_rejection_against_full_body(parsed["id"], parsed["subject"], service)
             if confirmed is not None:
                 parsed["looks_like_rejection"] = confirmed
+            elif recheck_error is not None:
+                parsed["rejection_recheck_error"] = recheck_error
         messages.append(parsed)
     return messages

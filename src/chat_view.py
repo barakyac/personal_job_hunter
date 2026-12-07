@@ -1,4 +1,4 @@
-from typing import Callable
+from collections.abc import Callable
 
 import streamlit as st
 
@@ -39,8 +39,7 @@ def _build_context() -> str:
         parts.append("SAVED POSITIONS:\n" + "\n".join(lines))
     if applied:
         lines = [
-            f"- {r.get('company') or '?'} - {r.get('title', '')} ({r.get('status') or 'Applied'})"
-            for r in applied
+            f"- {r.get('company') or '?'} - {r.get('title', '')} ({r.get('status') or 'Applied'})" for r in applied
         ]
         parts.append("APPLIED POSITIONS:\n" + "\n".join(lines))
     return "\n\n".join(parts)

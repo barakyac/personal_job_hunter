@@ -1,7 +1,13 @@
 name: CD
 
+# Runs after CI finishes on main, rather than on push directly, so a commit
+# that fails any CI gate (ruff, mypy, pip-audit, gitleaks, hadolint, the 85%
+# coverage floor) can never reach build-and-push - a plain `on: push` here
+# would race CI and could publish :latest from code CI was about to reject.
 on:
-  push:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [main]
 
 permissions:
@@ -11,12 +17,40 @@ permissions:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    # Pauses here for manual approval (configured as a required reviewer on
+    # this GitHub Environment) before the image is built and pushed.
+    environment: ghcr-publish
+    # Two pushes to main close together each start their own CD run, each
+    # pausing independently for manual approval above - approving (or just
+    # finishing) them out of order would push :latest last from the OLDER
+    # commit. This group serializes runs so only one build-and-push is ever
+    # in flight at a time; the "Determine tags" step below is the second,
+    # belt-and-suspenders guard that skips the :latest tag outright if this
+    # commit is no longer main's tip by the time it actually runs.
+    concurrency:
+      group: ghcr-publish
+      cancel-in-progress: false
+    # workflow_run's `branches:` filter matches the triggering run's head
+    # branch, not the base repo - a fork whose own branch is named `main`
+    # would otherwise pass it. Restricting to the `push` event and to CI
+    # runs whose head repo is this one keeps a fork PR from ever reaching
+    # a job that holds packages:write and GITHUB_TOKEN.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -34,13 +68,22 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Determine tags (skip :latest if main has moved past this commit)
+        id: tags
+        run: |
+          current_main="$(git ls-remote origin refs/heads/main | cut -f1)"
+          sha_tag="ghcr.io/${{ github.repository }}:${{ github.event.workflow_run.head_sha }}"
+          if [ "$current_main" = "${{ github.event.workflow_run.head_sha }}" ]; then
+            echo "tags=ghcr.io/${{ github.repository }}:latest,$sha_tag" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=$sha_tag" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+          tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

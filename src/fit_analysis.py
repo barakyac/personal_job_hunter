@@ -46,7 +46,7 @@ def build_prompt(resume_text: str, job: dict, posting_text: str) -> str:
     years_line = (
         f"\nStated required experience: {required_years}+ years (as extracted from the posting when "
         "this job was collected - always weigh this explicitly against the resume's own years of "
-        "relevant experience, and name it in \"matched\"/\"required_gaps\"/\"notes\" as appropriate)."
+        'relevant experience, and name it in "matched"/"required_gaps"/"notes" as appropriate).'
         if required_years not in (None, "")
         else ""
     )
@@ -55,11 +55,11 @@ def build_prompt(resume_text: str, job: dict, posting_text: str) -> str:
 {context_block}
 
 JOB POSTING:
-Company: {job.get('company', '')}
-Title: {job.get('title', '')}
-Location: {job.get('location', '')}
-Salary: {job.get('salary', '')}
-Notes: {job.get('notes', '')}{years_line}{posting_line}
+Company: {job.get("company", "")}
+Title: {job.get("title", "")}
+Location: {job.get("location", "")}
+Salary: {job.get("salary", "")}
+Notes: {job.get("notes", "")}{years_line}{posting_line}
 
 Rate how well this candidate's resume fits this job, 1-10 (10 = excellent match).
 
@@ -128,7 +128,7 @@ def analyze_with_posting_text(
         # prompt asked for an integer 1-10. Without this check, callers would
         # silently store fit_score=None as if scoring had succeeded, instead
         # of this one bad response reporting as the error it actually is.
-        raise llm_errors.LLMError(f"Model response missing a valid \"score\" (1-10): {result!r}")
+        raise llm_errors.LLMError(f'Model response missing a valid "score" (1-10): {result!r}')
     return {
         "fit_score": score,
         "fit_notes": result.get("notes", ""),

@@ -87,8 +87,10 @@ pytest evals/unit          # fast, deterministic, runs in CI
 pytest evals/llm -m llm    # calls your local Ollama model; skipped if it's not running
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `evals/unit` on every push and
-PR. `evals/llm` isn't run in CI since it needs a local Ollama instance.
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and PR: `ruff
+check`/`ruff format --check`, `mypy`, `pip-audit`, `gitleaks`, `hadolint`, and
+`evals/unit` with an 85% coverage gate. `evals/llm` isn't run in CI since it
+needs a local Ollama instance.
 
 ## Docker / CD
 

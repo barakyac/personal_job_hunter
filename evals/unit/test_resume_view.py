@@ -1,6 +1,6 @@
+import pytest
 from streamlit.testing.v1 import AppTest
 from streamlit.testing.v1.element_tree import AppTestError
-import pytest
 
 from src import storage
 
@@ -132,6 +132,63 @@ def test_remove_personal_file_deletes_it_and_rebuilds_context():
     assert "Dear hiring manager" not in storage.load_personal_context()
 
 
+def test_rebuild_personal_context_reports_a_file_that_fails_to_reparse():
+    """Regression test: a previously-good supporting document that stops
+    parsing (corrupted on disk, unexpected format) must be reported back
+    by _rebuild_personal_context, not silently dropped from fit-scoring
+    context with no indication anything went wrong - see its docstring."""
+    from src import resume_view
+
+    storage.save_personal_file(b"Dear hiring manager, ...", "cover_letter.txt")
+    storage.save_personal_file(b"not a real pdf", "corrupted.pdf")
+
+    skipped = resume_view._rebuild_personal_context()
+
+    assert skipped == ["corrupted.pdf"]
+    assert "Dear hiring manager" in storage.load_personal_context()
+
+
+def test_remove_personal_file_stashes_skipped_files_for_render_to_warn_about():
+    """_remove_personal_file's only caller (_confirm_remove_dialog) calls
+    st.rerun() right after it returns to close the dialog - a st.warning()
+    drawn here directly would be wiped before the user ever saw it (see
+    PERSONAL_CONTEXT_SKIPPED_KEY's own comment, and src/matches_view.py's
+    _score() for the same bug this project already hit once). So this must
+    stash the skipped filenames in session state for render() to pick up on
+    the next run instead of warning directly."""
+    from src import resume_view
+
+    storage.save_personal_file(b"Dear hiring manager, ...", "cover_letter.txt")
+    storage.save_personal_file(b"not a real pdf", "corrupted.pdf")
+
+    resume_view._remove_personal_file("cover_letter.txt")
+
+    assert resume_view.st.session_state[resume_view.PERSONAL_CONTEXT_SKIPPED_KEY] == ["corrupted.pdf"]
+
+
+def test_add_supporting_document_warning_for_a_different_skipped_file_survives_the_rerun():
+    """End-to-end regression test for the same rerun-wipes-the-message bug:
+    adding a new, valid supporting document while a *different*,
+    already-saved one fails to re-parse must still show a warning about the
+    failing file after the button handler's st.rerun() completes - not just
+    compute `skipped` and then lose it. AppTest's single click().run() call
+    follows through an internal st.rerun() to the settled state (see the
+    existing "Added to Saved Positions" caption checks in test_mail_view.py,
+    which likewise assert on post-rerun state after one click().run()), so
+    this would fail if the warning were shown directly instead of via
+    PERSONAL_CONTEXT_SKIPPED_KEY."""
+    storage.save_personal_file(b"not a real pdf", "corrupted.pdf")
+
+    at = AppTest.from_function(_render_resume).run()
+    uploader = next(f for f in at.file_uploader if "supporting document" in f.label)
+    uploader.upload("cover_letter.txt", b"Dear hiring manager, ...", "text/plain").run()
+    add_button = next(b for b in at.button if b.label == "Add supporting document")
+    at = add_button.click().run()
+
+    assert not at.exception
+    assert any("corrupted.pdf" in w.value for w in at.warning)
+
+
 def test_llm_provider_picker_defaults_to_local_ollama():
     at = AppTest.from_function(_render_resume).run()
     assert not at.exception
@@ -150,9 +207,12 @@ def test_selecting_claude_routes_analyze_saved_jobs_through_anthropic_client(mon
 
     calls = []
     monkeypatch.setattr(
-        fit_analysis, "analyze_many",
+        fit_analysis,
+        "analyze_many",
         lambda resume_text, records, targets, on_progress=None, model=None, provider=None: (
-            calls.append((model, provider)), records[0].__setitem__("fit_score", 8), []
+            calls.append((model, provider)),
+            records[0].__setitem__("fit_score", 8),
+            [],
         )[-1],
     )
 
@@ -223,7 +283,15 @@ def test_fit_list_shows_placeholder_when_empty():
 
 def test_fit_list_shows_score_and_notes_for_saved_positions():
     storage.save_saved(
-        [{"company": "Acme", "title": "Backend", "link": "https://acme.example/jobs/1", "fit_score": 7, "fit_notes": "Good overlap on backend skills."}]
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "link": "https://acme.example/jobs/1",
+                "fit_score": 7,
+                "fit_notes": "Good overlap on backend skills.",
+            }
+        ]
     )
 
     at = AppTest.from_function(_render_resume).run()

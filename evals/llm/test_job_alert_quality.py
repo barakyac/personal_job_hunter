@@ -14,6 +14,7 @@ future change to extract_opportunity_fields (prompt wording, model choice,
 regex) gets caught against real-world input, not just the hand-trimmed
 unit fixtures.
 """
+
 import socket
 from urllib.parse import urlparse
 

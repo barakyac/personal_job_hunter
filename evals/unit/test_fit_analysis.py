@@ -4,9 +4,7 @@ from src import fit_analysis, llm_errors, ollama_client, storage
 
 
 def test_build_prompt_includes_resume_and_job_fields():
-    prompt = fit_analysis.build_prompt(
-        "My resume", {"company": "Acme", "title": "Backend Engineer"}, ""
-    )
+    prompt = fit_analysis.build_prompt("My resume", {"company": "Acme", "title": "Backend Engineer"}, "")
     assert "My resume" in prompt
     assert "Acme" in prompt
     assert "Backend Engineer" in prompt
@@ -60,7 +58,8 @@ def test_analyze_many_updates_records_in_place(monkeypatch):
 def test_analyze_with_posting_text_joins_evidence_lists_into_text_fields(monkeypatch):
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         return {
-            "score": 7, "notes": "Decent overall.",
+            "score": 7,
+            "notes": "Decent overall.",
             "matched": ["Python: 5 years on resume vs posting's 3+ requirement"],
             "required_gaps": ["Posting requires AWS; resume only shows GCP"],
             "preferred_gaps": ["Kubernetes preferred; resume doesn't show it"],
@@ -99,9 +98,7 @@ def test_analyze_with_posting_text_raises_ollama_error_on_a_malformed_evidence_f
     # nowhere, indistinguishable from an unrelated bug, and (via
     # job_matching.score_matches's loop) crashing and aborting every other
     # record still waiting to be scored in the same batch.
-    monkeypatch.setattr(
-        ollama_client, "chat_json", lambda *a, **k: {"score": 5, "notes": "ok", "matched": True}
-    )
+    monkeypatch.setattr(ollama_client, "chat_json", lambda *a, **k: {"score": 5, "notes": "ok", "matched": True})
 
     with pytest.raises(llm_errors.LLMError, match="Expected a list"):
         fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "")

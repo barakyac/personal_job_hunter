@@ -105,9 +105,7 @@ def test_in_a_call_button_shown_for_every_pipeline_stage():
 
 
 def test_in_a_call_dialog_opens_with_existing_notes_prefilled():
-    storage.save_applied(
-        [{"company": "Acme", "title": "Backend", "status": "Applied", "call_notes": "Earlier note."}]
-    )
+    storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied", "call_notes": "Earlier note."}])
 
     at = AppTest.from_function(_render_pipeline_board).run()
     at.button(key="in_a_call_btn_0").click().run()
@@ -135,8 +133,12 @@ def test_save_call_details_updates_the_right_record():
     storage.save_applied(
         [
             {"company": "Acme", "title": "Backend", "status": "Applied"},
-            {"company": "Globex", "title": "Backend", "status": "Applied",
-             "call_notes": "Spoke with the recruiter, next step is a tech screen."},
+            {
+                "company": "Globex",
+                "title": "Backend",
+                "status": "Applied",
+                "call_notes": "Spoke with the recruiter, next step is a tech screen.",
+            },
         ]
     )
 
@@ -176,7 +178,14 @@ def test_save_call_details_shows_an_error_when_saving_fails(monkeypatch):
 
 def test_save_call_details_prepends_new_entry_onto_full_history():
     storage.save_applied(
-        [{"company": "Acme", "title": "Backend", "status": "Applied", "call_notes": "### 2026-11-01\nFirst screen, went well."}]
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "status": "Applied",
+                "call_notes": "### 2026-11-01\nFirst screen, went well.",
+            }
+        ]
     )
 
     at = AppTest.from_function(_render_call_notes_editor).run()
@@ -187,8 +196,7 @@ def test_save_call_details_prepends_new_entry_onto_full_history():
     assert not at.exception
     records = storage.load_applied()
     assert records[0]["call_notes"] == (
-        "### 2026-11-15\nSecond call, got a take-home assignment.\n\n"
-        "### 2026-11-01\nFirst screen, went well."
+        "### 2026-11-15\nSecond call, got a take-home assignment.\n\n### 2026-11-01\nFirst screen, went well."
     )
 
 
@@ -212,7 +220,14 @@ def test_save_call_details_prepends_onto_a_hand_edit_not_yet_saved_to_disk():
     # into Full history and logging a new call in the same visit would
     # silently discard that correction.
     storage.save_applied(
-        [{"company": "Acme", "title": "Backend", "status": "Applied", "call_notes": "### 2026-11-01\nFirst screen, went well."}]
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "status": "Applied",
+                "call_notes": "### 2026-11-01\nFirst screen, went well.",
+            }
+        ]
     )
 
     at = AppTest.from_function(_render_call_notes_editor).run()
@@ -241,7 +256,14 @@ def test_save_call_details_syncs_the_open_dialogs_full_history_box():
     # rerun, and a later click would overwrite the just-logged entry with
     # that stale text.
     storage.save_applied(
-        [{"company": "Acme", "title": "Backend", "status": "Interview", "call_notes": "### 2026-11-01\nFirst screen, went well."}]
+        [
+            {
+                "company": "Acme",
+                "title": "Backend",
+                "status": "Interview",
+                "call_notes": "### 2026-11-01\nFirst screen, went well.",
+            }
+        ]
     )
 
     at = AppTest.from_function(_render_call_notes_editor).run()
@@ -251,15 +273,13 @@ def test_save_call_details_syncs_the_open_dialogs_full_history_box():
 
     assert not at.exception
     assert at.text_area(key="call_notes_0").value == (
-        "### 2026-11-15\nSecond call, got a take-home assignment.\n\n"
-        "### 2026-11-01\nFirst screen, went well."
+        "### 2026-11-15\nSecond call, got a take-home assignment.\n\n### 2026-11-01\nFirst screen, went well."
     )
     assert at.text_area(key="new_call_notes_0").value == ""
 
     records = storage.load_applied()
     assert records[0]["call_notes"] == (
-        "### 2026-11-15\nSecond call, got a take-home assignment.\n\n"
-        "### 2026-11-01\nFirst screen, went well."
+        "### 2026-11-15\nSecond call, got a take-home assignment.\n\n### 2026-11-01\nFirst screen, went well."
     )
     # The box the user is looking at must reflect the entry just saved, not
     # the stale pre-save text - otherwise a later click would overwrite the

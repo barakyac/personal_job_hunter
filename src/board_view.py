@@ -115,8 +115,11 @@ def _call_notes_editor(index: int) -> None:
         st.date_input("Date", value=date.today(), key=f"new_call_date_{index}")
     with add_notes_col:
         st.text_area(
-            "What happened", key=f"new_call_notes_{index}", height=68,
-            label_visibility="collapsed", placeholder="What happened on this call? (optional)",
+            "What happened",
+            key=f"new_call_notes_{index}",
+            height=68,
+            label_visibility="collapsed",
+            placeholder="What happened on this call? (optional)",
         )
 
     st.divider()
@@ -132,8 +135,12 @@ def _call_notes_editor(index: int) -> None:
     if error:
         st.error(f"Could not save your call notes: {error}")
     st.button(
-        "Save", key=f"save_call_details_{index}", type="primary", use_container_width=True,
-        on_click=_save_call_details, args=(index,),
+        "Save",
+        key=f"save_call_details_{index}",
+        type="primary",
+        use_container_width=True,
+        on_click=_save_call_details,
+        args=(index,),
     )
 
 
@@ -149,8 +156,11 @@ def _call_notes_dialog(index: int) -> None:
 
     with chat_col:
         panel = st.segmented_control(
-            "Panel", ["Assistant", "Job description"], default="Assistant",
-            key=f"call_dialog_panel_{index}", label_visibility="collapsed",
+            "Panel",
+            ["Assistant", "Job description"],
+            default="Assistant",
+            key=f"call_dialog_panel_{index}",
+            label_visibility="collapsed",
         )
         panel = panel or "Assistant"
         if panel == "Assistant":
@@ -160,8 +170,11 @@ def _call_notes_dialog(index: int) -> None:
             description = record.get("description") or ""
             if description.strip():
                 st.text_area(
-                    "Job description", value=description, height=500,
-                    key=f"call_dialog_description_{index}", disabled=True,
+                    "Job description",
+                    value=description,
+                    height=500,
+                    key=f"call_dialog_description_{index}",
+                    disabled=True,
                     label_visibility="collapsed",
                 )
             else:
@@ -194,10 +207,16 @@ def _card_details_dialog(index: int) -> None:
     )
 
     if st.button("Save details", key=f"save_details_{index}", type="primary"):
-        _save_record_fields(index, {
-            "link": link, "location": location, "salary": salary,
-            "notes": notes, "description": description,
-        })
+        _save_record_fields(
+            index,
+            {
+                "link": link,
+                "location": location,
+                "salary": salary,
+                "notes": notes,
+                "description": description,
+            },
+        )
         st.rerun()
 
 
@@ -245,7 +264,7 @@ def render(
     stages: list[str] | None = None,
     title: str = "Applied Positions",
     caption: str = "Applied positions grouped by stage. Change a card's stage to move it.",
-    empty_message: str = "No applied positions yet. Add one from Saved Jobs, or with \"Add application\" above.",
+    empty_message: str = 'No applied positions yet. Add one from Saved Jobs, or with "Add application" above.',
     show_header: bool = True,
     hide_empty: bool | None = None,
 ) -> None:
@@ -262,9 +281,7 @@ def render(
         st.info(empty_message)
         return
 
-    stage_counts = {
-        stage: sum(1 for r in applied if (r.get("status") or "Applied") == stage) for stage in stages
-    }
+    stage_counts = {stage: sum(1 for r in applied if (r.get("status") or "Applied") == stage) for stage in stages}
     # hide_empty is normally self-managed (own toggle rendered right here) -
     # a caller that already renders this toggle itself, in a shared toolbar
     # alongside other page-level controls, passes the chosen value in and
@@ -272,9 +289,7 @@ def render(
     if hide_empty is None:
         hide_empty = False
         if any(count == 0 for count in stage_counts.values()):
-            hide_empty = st.toggle(
-                "Hide empty stages", value=False, key=f"hide_empty_stages_{title}"
-            )
+            hide_empty = st.toggle("Hide empty stages", value=False, key=f"hide_empty_stages_{title}")
     visible_stages = [s for s in stages if not (hide_empty and stage_counts[s] == 0)]
 
     columns = st.columns(len(visible_stages))
@@ -291,7 +306,9 @@ def render(
                 f'<span style="color:{storage.STATUS_COLORS["Withdrawn"]};">({len(indices)})</span>',
                 unsafe_allow_html=True,
             )
-            st.markdown(f'<div style="height:2px;background:{color};margin:4px 0 10px 0;"></div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div style="height:2px;background:{color};margin:4px 0 10px 0;"></div>', unsafe_allow_html=True
+            )
 
             for i in indices:
                 record = applied[i]
@@ -326,17 +343,18 @@ def render(
                         if st.button("Open details", key=f"details_btn_{i}"):
                             _card_details_dialog(i)
 
-                    if record.get("call_notes"):
-                        # A pop-up dialog rather than an inline expander -
-                        # reuses _call_notes_dialog (same one "Log call"
-                        # opens) so viewing notes and editing them happen in
-                        # the same place instead of two different surfaces.
-                        if st.button(
-                            "Call notes", key=f"view_call_notes_btn_{i}",
-                            icon="💬", help="View call notes",
-                            use_container_width=True,
-                        ):
-                            _call_notes_dialog(i)
+                    # A pop-up dialog rather than an inline expander -
+                    # reuses _call_notes_dialog (same one "Log call"
+                    # opens) so viewing notes and editing them happen in
+                    # the same place instead of two different surfaces.
+                    if record.get("call_notes") and st.button(
+                        "Call notes",
+                        key=f"view_call_notes_btn_{i}",
+                        icon="💬",
+                        help="View call notes",
+                        use_container_width=True,
+                    ):
+                        _call_notes_dialog(i)
 
                     # The link button needs its own full-width row: its
                     # accessible name/label has to actually read "Open job
@@ -347,8 +365,11 @@ def render(
                     # the other two compact controls.
                     if record.get("link"):
                         st.link_button(
-                            "Open job posting", record["link"],
-                            icon="↗", help="Open job posting", type="tertiary",
+                            "Open job posting",
+                            record["link"],
+                            icon="↗",
+                            help="Open job posting",
+                            type="tertiary",
                             use_container_width=True,
                         )
 

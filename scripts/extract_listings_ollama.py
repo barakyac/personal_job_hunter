@@ -20,6 +20,7 @@ something that isn't the expected shape - the skill is expected to fall back
 to parsing the page itself when that happens, never to guess or drop
 coverage silently.
 """
+
 import argparse
 import json
 import sys

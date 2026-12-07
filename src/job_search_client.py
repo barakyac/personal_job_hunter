@@ -65,15 +65,17 @@ def parse_results(payload: dict, query: str = "") -> list[dict]:
     candidates = []
     for job in payload.get("jobs_results") or []:
         ext = job.get("detected_extensions") or {}
-        candidates.append({
-            "company": job.get("company_name", "") or "",
-            "title": job.get("title", "") or "",
-            "location": job.get("location", "") or "",
-            "salary": ext.get("salary", "") or "",
-            "link": _best_link(job),
-            "description": (job.get("description", "") or "")[:6000],
-            "source_detail": f"Google Jobs: \"{query}\"" + (f" via {job['via']}" if job.get("via") else ""),
-        })
+        candidates.append(
+            {
+                "company": job.get("company_name", "") or "",
+                "title": job.get("title", "") or "",
+                "location": job.get("location", "") or "",
+                "salary": ext.get("salary", "") or "",
+                "link": _best_link(job),
+                "description": (job.get("description", "") or "")[:6000],
+                "source_detail": f'Google Jobs: "{query}"' + (f" via {job['via']}" if job.get("via") else ""),
+            }
+        )
     return candidates
 
 

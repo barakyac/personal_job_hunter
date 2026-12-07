@@ -7,6 +7,7 @@ posting, e.g.:
     python scripts/update_fit.py saved --company Acme --title "Backend Engineer" \
         --fit-score 8 --fit-notes "Strong match on Go + distributed systems; no cloud cert."
 """
+
 import argparse
 import sys
 from pathlib import Path

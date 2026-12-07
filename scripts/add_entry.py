@@ -11,6 +11,7 @@ posting link and extracting the company/title/description from it, e.g.:
     python scripts/add_entry.py applied --company Acme --title "Backend Engineer" \
         --link https://acme.example/jobs/1 --status Applied --description "..."
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -38,7 +39,8 @@ def main() -> None:
     parser.add_argument("--date-applied", default=None, help="YYYY-MM-DD, applied only, defaults to today")
     parser.add_argument("--status", default="Applied", choices=storage.STATUS_OPTIONS)
     parser.add_argument(
-        "--force", action="store_true",
+        "--force",
+        action="store_true",
         help="add even if already tracked (matched by link, or by company+title when either side has no link)",
     )
     args = parser.parse_args()

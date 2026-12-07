@@ -91,11 +91,13 @@ def test_table_view_shows_the_bulk_editor():
 
 
 def test_completed_tab_shows_outcome_filters_with_counts():
-    storage.save_applied([
-        {"company": "Acme", "title": "Backend", "status": "Offer"},
-        {"company": "Globex", "title": "Frontend", "status": "Rejected", "rejected_from_stage": "Interview"},
-        {"company": "Initech", "title": "SRE", "status": "Applied"},
-    ])
+    storage.save_applied(
+        [
+            {"company": "Acme", "title": "Backend", "status": "Offer"},
+            {"company": "Globex", "title": "Frontend", "status": "Rejected", "rejected_from_stage": "Interview"},
+            {"company": "Initech", "title": "SRE", "status": "Applied"},
+        ]
+    )
 
     at = AppTest.from_function(_render_applications).run()
     at = at.segmented_control(key="applications_status_tab").set_value("Completed").run()
@@ -109,10 +111,12 @@ def test_completed_tab_shows_outcome_filters_with_counts():
 
 
 def test_completed_tab_offers_filter_narrows_the_list():
-    storage.save_applied([
-        {"company": "Acme", "title": "Backend", "status": "Offer"},
-        {"company": "Globex", "title": "Frontend", "status": "Rejected"},
-    ])
+    storage.save_applied(
+        [
+            {"company": "Acme", "title": "Backend", "status": "Offer"},
+            {"company": "Globex", "title": "Frontend", "status": "Rejected"},
+        ]
+    )
 
     at = AppTest.from_function(_render_applications).run()
     at = at.segmented_control(key="applications_status_tab").set_value("Completed").run()

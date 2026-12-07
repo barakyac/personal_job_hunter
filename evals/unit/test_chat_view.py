@@ -60,7 +60,9 @@ def test_sending_a_message_calls_ollama_and_renders_reply(monkeypatch):
 
 
 def test_chat_history_persists_across_reruns(monkeypatch):
-    monkeypatch.setattr(ollama_client, "chat", lambda messages, model=ollama_client.DEFAULT_MODEL, timeout=300: "Reply.")
+    monkeypatch.setattr(
+        ollama_client, "chat", lambda messages, model=ollama_client.DEFAULT_MODEL, timeout=300: "Reply."
+    )
 
     at = AppTest.from_function(_render_chat).run()
     at.chat_input[0].set_value("First question").run()

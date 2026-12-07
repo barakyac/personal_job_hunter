@@ -11,9 +11,16 @@ def _run(args, capsys):
 
 
 def test_updates_an_applied_position(capsys):
-    storage.save_applied([{
-        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1", "status": "Applied",
-    }])
+    storage.save_applied(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "link": "https://acme.example/jobs/1",
+                "status": "Applied",
+            }
+        ]
+    )
 
     out = _run(["--company", "Acme", "--title", "Backend Engineer", "--status", "First Call"], capsys)
 
@@ -22,9 +29,16 @@ def test_updates_an_applied_position(capsys):
 
 
 def test_records_a_rejection_with_rejected_from_stage(capsys):
-    storage.save_applied([{
-        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1", "status": "Interview",
-    }])
+    storage.save_applied(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "link": "https://acme.example/jobs/1",
+                "status": "Interview",
+            }
+        ]
+    )
 
     _run(["--company", "Acme", "--title", "Backend Engineer", "--status", "Rejected"], capsys)
 
@@ -34,14 +48,27 @@ def test_records_a_rejection_with_rejected_from_stage(capsys):
 
 
 def test_matches_a_canonically_equal_link():
-    storage.save_applied([{
-        "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1", "status": "Applied",
-    }])
+    storage.save_applied(
+        [
+            {
+                "company": "Acme",
+                "title": "Backend Engineer",
+                "link": "https://acme.example/jobs/1",
+                "status": "Applied",
+            }
+        ]
+    )
 
-    update_application_status.main([
-        "--company", "Acme", "--link", "https://acme.example/jobs/1?utm_source=linkedin&trk=abc",
-        "--status", "Rejected",
-    ])
+    update_application_status.main(
+        [
+            "--company",
+            "Acme",
+            "--link",
+            "https://acme.example/jobs/1?utm_source=linkedin&trk=abc",
+            "--status",
+            "Rejected",
+        ]
+    )
 
     assert storage.load_applied()[0]["status"] == "Rejected"
 
@@ -63,10 +90,20 @@ def test_force_promotes_a_matched_only_posting_before_rejecting(capsys):
         [{"company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1"}], "src"
     )
 
-    out = _run([
-        "--company", "Acme", "--title", "Backend Engineer", "--link", "https://acme.example/jobs/1",
-        "--status", "Rejected", "--force",
-    ], capsys)
+    out = _run(
+        [
+            "--company",
+            "Acme",
+            "--title",
+            "Backend Engineer",
+            "--link",
+            "https://acme.example/jobs/1",
+            "--status",
+            "Rejected",
+            "--force",
+        ],
+        capsys,
+    )
 
     [record] = storage.load_applied()
     assert record["status"] == "Rejected"

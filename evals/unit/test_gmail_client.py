@@ -203,6 +203,108 @@ def test_secrets_take_priority_over_env_vars(monkeypatch):
     assert gmail_client.client_id() == "from-secrets"
 
 
+class _RaisingSecrets:
+    """Stands in for st.secrets when reading secrets.toml fails - either
+    because it doesn't exist (StreamlitSecretNotFoundError) or because it
+    exists but can't be read, e.g. bad permissions (OSError)."""
+
+    def __init__(self, to_raise: Exception):
+        self._to_raise = to_raise
+
+    def get(self, _key):
+        raise self._to_raise
+
+
+def test_get_secret_falls_through_env_when_secrets_file_missing(monkeypatch):
+    monkeypatch.setattr(
+        gmail_client.st,
+        "secrets",
+        _RaisingSecrets(gmail_client.StreamlitSecretNotFoundError("no secrets.toml")),
+    )
+    monkeypatch.setenv(gmail_client.CLIENT_ID_ENV_VAR, "from-env")
+
+    assert gmail_client.client_id() == "from-env"
+
+
+def test_get_secret_falls_through_env_when_secrets_file_unreadable(monkeypatch):
+    """Streamlit's own Secrets._parse_toml_file raises a bare PermissionError
+    (an OSError) when secrets.toml exists but can't be read, distinct from
+    StreamlitSecretNotFoundError's "doesn't exist at all" case - _get_secret
+    must degrade the same way for both instead of crashing every page that
+    calls client_id()/client_secret()/redirect_uri()/token_encryption_key()."""
+    monkeypatch.setattr(gmail_client.st, "secrets", _RaisingSecrets(PermissionError("denied")))
+    monkeypatch.setenv(gmail_client.CLIENT_ID_ENV_VAR, "from-env")
+
+    assert gmail_client.client_id() == "from-env"
+
+
+def test_get_secret_flags_unreadable_secrets_file_as_broken_not_unconfigured(monkeypatch):
+    """A PermissionError must still be distinguished, via
+    has_broken_secrets_file(), from the ordinary "no secrets.toml at all"
+    case above - otherwise the operator sees the same "not set up yet"
+    message a true first-time setup would get, with no sign their existing
+    secrets.toml is broken (see mail_view._render_connect_section)."""
+    monkeypatch.setattr(gmail_client.st, "secrets", _RaisingSecrets(PermissionError("denied")))
+
+    assert gmail_client.has_broken_secrets_file() is None
+    gmail_client.client_id()
+    assert gmail_client.has_broken_secrets_file() == "secrets.toml exists but couldn't be read: denied"
+
+
+def test_get_secret_flags_malformed_toml_as_broken():
+    """Streamlit raises StreamlitSecretNotFoundError (not some other type)
+    for a TOML parse error too, with error_id "failed-parsing-secrets-file"
+    distinguishing it from the "no secrets.toml at all" case, which has
+    error_id "no-secrets-found" (or none, for the plain hand-constructed
+    instance the sibling test above uses). _get_secret must key off that
+    error_id, not just the exception type, or a malformed file is silently
+    read as "not configured" instead of being flagged as broken."""
+    exc = gmail_client.StreamlitSecretNotFoundError(
+        "Error parsing secrets file: bad syntax",
+        error_id="failed-parsing-secrets-file",
+    )
+
+    class _RaisingSecretsWithErrorId:
+        def get(self, _key):
+            raise exc
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(gmail_client.st, "secrets", _RaisingSecretsWithErrorId())
+        gmail_client.client_id()
+        assert gmail_client.has_broken_secrets_file() == str(exc)
+
+
+def test_get_secret_flags_non_utf8_secrets_file_as_broken_instead_of_crashing(monkeypatch):
+    """Streamlit's own secrets parser doesn't catch UnicodeDecodeError (it
+    only wraps FileNotFoundError and TOML parse errors) - a non-UTF-8
+    secrets.toml raises it straight through st.secrets.get(). Before this
+    was handled, every page calling client_id()/client_secret()/etc. would
+    crash instead of degrading like the other broken-file cases above."""
+    monkeypatch.setattr(
+        gmail_client.st,
+        "secrets",
+        _RaisingSecrets(UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")),
+    )
+    monkeypatch.setenv(gmail_client.CLIENT_ID_ENV_VAR, "from-env")
+
+    assert gmail_client.client_id() == "from-env"
+    assert gmail_client.has_broken_secrets_file() is not None
+
+
+def test_get_secret_clears_broken_flag_once_secrets_read_succeeds(monkeypatch):
+    """has_broken_secrets_file() reflects the *last* _get_secret() call, not
+    a sticky flag from an earlier one - otherwise a transient failure (e.g.
+    a file briefly unreadable mid-edit) would keep warning the operator
+    after the real problem is gone."""
+    monkeypatch.setattr(gmail_client.st, "secrets", _RaisingSecrets(PermissionError("denied")))
+    gmail_client.client_id()
+    assert gmail_client.has_broken_secrets_file() is not None
+
+    monkeypatch.setattr(gmail_client.st, "secrets", {gmail_client.CLIENT_ID_ENV_VAR: "from-secrets"})
+    gmail_client.client_id()
+    assert gmail_client.has_broken_secrets_file() is None
+
+
 def test_redirect_uri_defaults_when_not_configured():
     assert gmail_client.redirect_uri() == gmail_client.DEFAULT_REDIRECT_URI
 
@@ -244,7 +346,7 @@ def test_save_token_writes_encrypted_credentials_file(monkeypatch):
     raw = gmail_client.token_file().read_bytes()
     # Not plaintext on disk.
     assert b"super-secret-rt" not in raw
-    with pytest.raises(Exception):
+    with pytest.raises((json.JSONDecodeError, UnicodeDecodeError)):
         json.loads(raw)
 
     saved = json.loads(Fernet(key).decrypt(raw))
@@ -280,9 +382,7 @@ def test_load_credentials_refreshes_expired_token(monkeypatch):
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=True, refresh_token="r1")
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     result = gmail_client._load_credentials()
 
@@ -296,9 +396,7 @@ def test_load_credentials_raises_and_clears_token_when_refresh_fails(monkeypatch
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=True, refresh_token="r1", raise_on_refresh=True)
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     with pytest.raises(gmail_client.GmailAuthError, match="connection expired"):
         gmail_client._load_credentials()
@@ -312,9 +410,7 @@ def test_load_credentials_raises_and_clears_token_when_expired_without_refresh_t
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=True, refresh_token=None)
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     with pytest.raises(gmail_client.GmailAuthError, match="connection expired"):
         gmail_client._load_credentials()
@@ -326,9 +422,7 @@ def test_load_credentials_returns_valid_token_unchanged(monkeypatch):
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=False, refresh_token="r1")
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     result = gmail_client._load_credentials()
 
@@ -423,9 +517,7 @@ def test_disconnect_revokes_and_deletes_local_token(monkeypatch):
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=False, refresh_token="r1", token="access-token")
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     revoked = {}
 
@@ -445,9 +537,7 @@ def test_disconnect_still_deletes_token_when_revoke_fails(monkeypatch):
     key = _set_encryption_key(monkeypatch)
     _write_encrypted_token(gmail_client.token_file(), key)
     fake_creds = _FakeCreds(expired=False, refresh_token="r1")
-    monkeypatch.setattr(
-        gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds)
-    )
+    monkeypatch.setattr(gmail_client.Credentials, "from_authorized_user_info", staticmethod(lambda *a, **k: fake_creds))
 
     def fake_post(url, params=None, timeout=None):
         raise RuntimeError("offline")
@@ -653,7 +743,11 @@ def test_search_messages_skips_full_body_fetch_when_snippet_already_flags_reject
 
 def test_search_messages_full_body_recheck_failure_falls_back_to_snippet_result():
     """A best-effort double-check failing (quota, network) shouldn't fail
-    the whole scan - it should just leave the snippet-based result as is."""
+    the whole scan - it should just leave the snippet-based result as is,
+    but must record that the double-check didn't happen (rejection_recheck_
+    error) rather than let this look identical to "double-checked, still
+    not a rejection" - missing a real rejection is the worst failure mode
+    here (see _recheck_rejection_against_full_body)."""
     metadata_msg = {
         "id": "3",
         "threadId": "t3",
@@ -672,6 +766,7 @@ def test_search_messages_full_body_recheck_failure_falls_back_to_snippet_result(
     messages = gmail_client.search_messages('"Acme"', service=service)
 
     assert messages[0]["looks_like_rejection"] is False
+    assert messages[0]["rejection_recheck_error"]
 
 
 def test_search_messages_no_results():
@@ -727,6 +822,29 @@ def test_get_message_link_returns_empty_string_when_no_link_found():
     assert gmail_client.get_message_link("1", service=service) == ""
 
 
+def test_decode_body_part_returns_empty_string_for_non_ascii_data():
+    """base64.urlsafe_b64decode raises a plain ValueError (not
+    binascii.Error) for a non-ASCII str - regression test for the
+    narrowed except in _decode_body_part, which must still catch this
+    rather than let it propagate and crash the caller (get_message_link /
+    the rejection full-body recheck both call this outside their own try
+    blocks - see _recheck_rejection_against_full_body)."""
+    assert gmail_client._decode_body_part({"body": {"data": "café"}}) == ""
+
+
+def test_decode_body_part_returns_empty_string_for_invalid_base64_padding():
+    # A single-character payload: no padding count (-len % 4) can make this
+    # a valid base64 length, so urlsafe_b64decode raises binascii.Error.
+    assert gmail_client._decode_body_part({"body": {"data": "a"}}) == ""
+
+
+def test_get_message_link_does_not_crash_on_malformed_body_data():
+    payload = {"mimeType": "text/plain", "body": {"data": "café"}}
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    assert gmail_client.get_message_link("1", service=service) == ""
+
+
 def test_get_message_link_disambiguates_digest_email_by_company_proximity():
     # A LinkedIn-style digest bundling two different jobs in one email -
     # only the job-board-shaped link closest to the requested company's
@@ -774,12 +892,14 @@ def test_get_message_link_prefers_title_over_company_when_company_has_several_ca
     payload = {"mimeType": "text/plain", "body": {"data": _b64(body)}}
     service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
 
-    assert gmail_client.get_message_link(
-        "1", service=service, company="Acme", title="GTM Engineer - RevAI"
-    ) == "https://www.linkedin.com/comm/jobs/view/111/?trk=a"
-    assert gmail_client.get_message_link(
-        "1", service=service, company="Acme", title="Senior Platform Engineer"
-    ) == "https://www.linkedin.com/comm/jobs/view/222/?trk=b"
+    assert (
+        gmail_client.get_message_link("1", service=service, company="Acme", title="GTM Engineer - RevAI")
+        == "https://www.linkedin.com/comm/jobs/view/111/?trk=a"
+    )
+    assert (
+        gmail_client.get_message_link("1", service=service, company="Acme", title="Senior Platform Engineer")
+        == "https://www.linkedin.com/comm/jobs/view/222/?trk=b"
+    )
 
 
 def test_get_message_link_ignores_title_shared_by_a_different_companys_card():
@@ -878,9 +998,7 @@ def test_save_oauth_config_rejects_empty_secret():
 
 
 def test_save_oauth_config_persists_and_generates_encryption_key():
-    gmail_client.save_oauth_config(
-        "  123.apps.googleusercontent.com  ", "  shh-secret  "
-    )
+    gmail_client.save_oauth_config("  123.apps.googleusercontent.com  ", "  shh-secret  ")
 
     assert gmail_client.has_persisted_config()
     saved = json.loads(gmail_client.config_file().read_text(encoding="utf-8"))
@@ -914,6 +1032,46 @@ def test_env_var_and_secrets_take_priority_over_persisted_config(monkeypatch):
 
     monkeypatch.setattr(gmail_client.st, "secrets", {gmail_client.CLIENT_SECRET_ENV_VAR: "secrets-secret"})
     assert gmail_client.client_secret() == "secrets-secret"
+
+
+def test_load_persisted_config_ignores_corrupt_config_file():
+    """A half-written disk write (crash mid-save, concurrent writers) could
+    leave config_file() holding truncated/non-JSON bytes. _load_persisted_
+    config's narrowed (json.JSONDecodeError, OSError, UnicodeDecodeError)
+    catch must still degrade to {} for this, the same as "file doesn't
+    exist" - not propagate and break client_id()/is_app_configured()."""
+    gmail_client.data_dir().mkdir(parents=True, exist_ok=True)
+    gmail_client.config_file().write_text("{not valid json", encoding="utf-8")
+
+    assert gmail_client._load_persisted_config() == {}
+    assert gmail_client.client_id() is None
+    assert not gmail_client.is_app_configured()
+
+
+def test_load_persisted_config_ignores_unreadable_config_file(monkeypatch):
+    """Covers the OSError branch of _load_persisted_config's narrowed except
+    tuple, previously untested - a typo dropping OSError from that tuple
+    would crash client_id()/is_app_configured() instead of degrading to {}."""
+    gmail_client.data_dir().mkdir(parents=True, exist_ok=True)
+    gmail_client.config_file().write_text("{}", encoding="utf-8")
+
+    def _raise_os_error(*_args, **_kwargs):
+        raise OSError("denied")
+
+    monkeypatch.setattr(gmail_client.Path, "read_text", _raise_os_error)
+
+    assert gmail_client._load_persisted_config() == {}
+    assert gmail_client.client_id() is None
+
+
+def test_load_persisted_config_ignores_undecodable_config_file():
+    """Covers the UnicodeDecodeError branch of _load_persisted_config's
+    narrowed except tuple, previously untested."""
+    gmail_client.data_dir().mkdir(parents=True, exist_ok=True)
+    gmail_client.config_file().write_bytes(b"\xff\xfe\x00\x01")
+
+    assert gmail_client._load_persisted_config() == {}
+    assert gmail_client.client_id() is None
 
 
 def test_has_persisted_config_false_when_never_saved():

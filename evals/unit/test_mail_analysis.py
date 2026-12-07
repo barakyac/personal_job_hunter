@@ -66,6 +66,7 @@ def test_analyze_company_mail_treats_same_status_as_no_change(monkeypatch):
     it sees, and the current-vs-implied comparison is plain Python, so this
     "already there" case is trivially correct and the "different" case
     (tested above) can no longer silently fail the same way."""
+
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         return {"stages": [{"status": "Applied", "reason": "nothing new"}]}
 
@@ -175,6 +176,7 @@ def test_analyze_company_mail_catches_rejection_via_keyword_heuristic_without_ca
     """The model was demonstrably unreliable at catching rejections once
     "think" was disabled for speed (see analyze_company_mail's docstring) -
     this case must be decided by the keyword heuristic alone, never Ollama."""
+
     def fail_if_called(system, user, model=ollama_client.DEFAULT_MODEL):
         raise AssertionError("Ollama should not be called when a rejection is keyword-flagged")
 
@@ -195,6 +197,7 @@ def test_analyze_company_mail_ignores_a_rejection_from_before_this_application(m
     company can still turn up in `messages`. Passing this application's own
     applied_on date must drop that old message before the rejection
     shortcut ever sees it."""
+
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         return {"stages": []}
 
@@ -213,9 +216,33 @@ def test_analyze_company_mail_still_catches_a_rejection_dated_on_the_applied_on_
     monkeypatch.setattr(ollama_client, "chat_json", fail_if_called)
 
     same_day_rejection = {**REJECTION_MESSAGE, "date": "Tue, 20 Oct 2026 10:02:03 +0000"}
-    result = mail_analysis.analyze_company_mail(
-        "PAPAYA", "Applied", [same_day_rejection], applied_on="2026-10-20"
-    )
+    result = mail_analysis.analyze_company_mail("PAPAYA", "Applied", [same_day_rejection], applied_on="2026-10-20")
+
+    assert result["action"] == "update_status"
+    assert result["new_status"] == "Rejected"
+
+
+def test_message_date_returns_none_for_an_unparseable_date():
+    """Regression test for the narrowed (TypeError, ValueError) catch in
+    _message_date - a malformed "date" header (garbage, or a type
+    email.utils.parsedate_to_datetime doesn't expect) must still degrade to
+    None rather than raise and break the applied_on cutoff filter below."""
+    assert mail_analysis._message_date({"date": "not a real date"}) is None
+    assert mail_analysis._message_date({}) is None
+
+
+def test_analyze_company_mail_keeps_a_message_with_an_unparseable_date(monkeypatch):
+    """A message whose date can't be parsed can't be judged "before" the
+    applied_on cutoff, so it must be kept (not silently dropped) rather
+    than crash analyze_company_mail - see _message_date/_predates."""
+
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        return {"stages": []}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+
+    undated_rejection = {**REJECTION_MESSAGE, "date": "not a real date"}
+    result = mail_analysis.analyze_company_mail("PAPAYA", "Applied", [undated_rejection], applied_on="2026-10-20")
 
     assert result["action"] == "update_status"
     assert result["new_status"] == "Rejected"
@@ -224,6 +251,7 @@ def test_analyze_company_mail_still_catches_a_rejection_dated_on_the_applied_on_
 def test_analyze_company_mail_skips_rejection_shortcut_when_already_in_a_terminal_status(monkeypatch):
     """No point re-flagging a rejection once the application is already
     Rejected/Offer/Withdrawn - falls through to the normal model path."""
+
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         return {"stages": []}
 
@@ -252,6 +280,7 @@ def test_analyze_company_mail_treats_applied_as_no_signal_rather_than_a_regressi
     "reason" says there's no real stage signal - which would otherwise
     regress an already-further-along application (e.g. Rejected) back to
     the baseline stage. No real email content legitimately does that."""
+
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         return {"stages": [{"status": "Applied", "reason": "no specific stage signals present"}]}
 
@@ -270,6 +299,7 @@ def test_analyze_company_mail_returns_multiple_candidates_when_different_emails_
     one stage across the emails (e.g. an older screening-call email and a
     separate, newer interview email), it must not be forced to pick just
     one - the caller gets every valid candidate to show the user."""
+
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         return {
             "stages": [
@@ -294,6 +324,7 @@ def test_analyze_company_mail_returns_multiple_candidates_when_different_emails_
 def test_analyze_company_mail_drops_a_candidate_matching_the_current_status(monkeypatch):
     """No point suggesting a stage the application is already at - only
     the genuinely new candidate should survive."""
+
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         return {
             "stages": [

@@ -241,28 +241,30 @@ def save_to_saved_jobs(record: dict, force: bool = False) -> bool:
     source_line = f"Found via {match.get('source', '')}"
     if match.get("source_detail"):
         source_line += f": {match['source_detail']}"
-    saved.append({
-        "company": match.get("company", ""),
-        "title": match.get("title", ""),
-        "link": match.get("link", ""),
-        "location": match.get("location", ""),
-        "salary": match.get("salary", ""),
-        # Carries over whatever was actually established for this match -
-        # never reset to Open, which would silently erase a real Closed/
-        # Unknown confirmation the moment it's saved.
-        "posting_status": match.get("posting_status") or storage.POSTING_STATUS_UNKNOWN,
-        "posting_checked_at": match.get("posting_checked_at", ""),
-        "date_saved": dt.date.today().isoformat(),
-        "notes": source_line,
-        "description": match.get("description", ""),
-        "fit_score": match.get("fit_score"),
-        "fit_notes": match.get("fit_notes", ""),
-        "fit_matched": match.get("fit_matched", ""),
-        "fit_required_gaps": match.get("fit_required_gaps", ""),
-        "fit_preferred_gaps": match.get("fit_preferred_gaps", ""),
-        "fit_unknowns": match.get("fit_unknowns", ""),
-        "required_years_min": match.get("required_years_min"),
-    })
+    saved.append(
+        {
+            "company": match.get("company", ""),
+            "title": match.get("title", ""),
+            "link": match.get("link", ""),
+            "location": match.get("location", ""),
+            "salary": match.get("salary", ""),
+            # Carries over whatever was actually established for this match -
+            # never reset to Open, which would silently erase a real Closed/
+            # Unknown confirmation the moment it's saved.
+            "posting_status": match.get("posting_status") or storage.POSTING_STATUS_UNKNOWN,
+            "posting_checked_at": match.get("posting_checked_at", ""),
+            "date_saved": dt.date.today().isoformat(),
+            "notes": source_line,
+            "description": match.get("description", ""),
+            "fit_score": match.get("fit_score"),
+            "fit_notes": match.get("fit_notes", ""),
+            "fit_matched": match.get("fit_matched", ""),
+            "fit_required_gaps": match.get("fit_required_gaps", ""),
+            "fit_preferred_gaps": match.get("fit_preferred_gaps", ""),
+            "fit_unknowns": match.get("fit_unknowns", ""),
+            "required_years_min": match.get("required_years_min"),
+        }
+    )
     storage.save_saved(saved)
     records[idx]["match_status"] = storage.MATCH_STATUS_SAVED
     storage.save_matched(records)
@@ -327,33 +329,36 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
         # first saved to today.
         notes = source.get("notes", "")
         date_saved = source.get("date_saved") or today
-    applied.append({
-        "company": source.get("company", ""),
-        "title": source.get("title", ""),
-        "link": source.get("link", ""),
-        "location": source.get("location", ""),
-        "salary": source.get("salary", ""),
-        "date_saved": date_saved,
-        "date_applied": today,
-        "status": "Applied",
-        "rejected_from_stage": "",
-        "notes": notes,
-        "call_notes": "",
-        "description": source.get("description", ""),
-        "fit_score": source.get("fit_score"),
-        "fit_notes": source.get("fit_notes", ""),
-        "fit_matched": source.get("fit_matched", ""),
-        "fit_required_gaps": source.get("fit_required_gaps", ""),
-        "fit_preferred_gaps": source.get("fit_preferred_gaps", ""),
-        "fit_unknowns": source.get("fit_unknowns", ""),
-        "required_years_min": source.get("required_years_min"),
-    })
+    applied.append(
+        {
+            "company": source.get("company", ""),
+            "title": source.get("title", ""),
+            "link": source.get("link", ""),
+            "location": source.get("location", ""),
+            "salary": source.get("salary", ""),
+            "date_saved": date_saved,
+            "date_applied": today,
+            "status": "Applied",
+            "rejected_from_stage": "",
+            "notes": notes,
+            "call_notes": "",
+            "description": source.get("description", ""),
+            "fit_score": source.get("fit_score"),
+            "fit_notes": source.get("fit_notes", ""),
+            "fit_matched": source.get("fit_matched", ""),
+            "fit_required_gaps": source.get("fit_required_gaps", ""),
+            "fit_preferred_gaps": source.get("fit_preferred_gaps", ""),
+            "fit_unknowns": source.get("fit_unknowns", ""),
+            "required_years_min": source.get("required_years_min"),
+        }
+    )
     storage.save_applied(applied)
     # Only remove the old Saved record once the Applied one is actually
     # written and saved - doing this first (as an earlier version of this
     # fix did) meant a failure writing Applied left the job in neither
     # bucket, with only the rolling backup copy to recover it from.
     if saved is not None:
+        assert saved_idx is not None
         saved.pop(saved_idx)
         storage.save_saved(saved)
     records[idx]["match_status"] = storage.MATCH_STATUS_APPLIED
@@ -484,7 +489,9 @@ def gmail_alert_candidates(
         if on_progress:
             on_progress(n, len(messages), msg)
         try:
-            fields = job_extract.extract_opportunity_fields(msg["subject"], msg["snippet"], model=model, provider=provider)
+            fields = job_extract.extract_opportunity_fields(
+                msg["subject"], msg["snippet"], model=model, provider=provider
+            )
         except llm_errors.LLMError as exc:
             errors.append(f"{msg['subject']}: {exc}")
             continue
@@ -492,7 +499,7 @@ def gmail_alert_candidates(
             link = gmail_client.get_message_link(
                 msg["id"], service=service, company=fields["company"], title=fields["title"]
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any failure reading/parsing one message must not stop the whole scan; see below
             # A real failure reading/parsing this one message (expired
             # token, rate limit, a malformed payload) - not the same as
             # get_message_link's own "no link found in this body" (which

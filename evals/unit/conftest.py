@@ -2,6 +2,7 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from streamlit.testing.v1 import AppTest
 
 from src import chat_view, gmail_client, storage
 
@@ -11,6 +12,18 @@ from src import chat_view, gmail_client, storage
 # from the env var on every call rather than cached at import time.
 _REAL_DATA_DIR = storage.data_dir()
 _REAL_ENV_PATH = chat_view.env_path()
+
+# Each of AppTest's three constructors (from_function/from_file/from_string)
+# has its own default_timeout (3s), tuned for an isolated run - under the
+# full suite's load (or this machine mid-scan) a script that normally
+# finishes in well under a second can miss that window and raise
+# RuntimeError("AppTest script run timed out"), a flake with nothing to do
+# with the test's own assertions. evals/unit call sites use all three (e.g.
+# test_app.py uses AppTest.from_file) with no explicit default_timeout, so
+# raising each classmethod's own default here - instead of touching every
+# call site - covers them all.
+for _app_test_constructor in (AppTest.from_function, AppTest.from_file, AppTest.from_string):
+    _app_test_constructor.__kwdefaults__["default_timeout"] = 15
 
 
 def _snapshot(data_dir: Path) -> dict[str, str]:
@@ -74,6 +87,9 @@ def isolated_data_dir(tmp_path, monkeypatch):
     # developer's own OAuth config) would leak into test results instead of
     # the env vars tests set explicitly.
     monkeypatch.setattr(gmail_client.st, "secrets", {})
+    # _get_secret() sets this module-level flag as a side effect - reset it
+    # so one test's broken-secrets-file scenario can't leak into the next.
+    monkeypatch.setattr(gmail_client, "_secrets_file_error", None)
 
     env_file = tmp_path / "test.env"
     monkeypatch.setenv("JOB_HUNTER_ENV_FILE", str(env_file))

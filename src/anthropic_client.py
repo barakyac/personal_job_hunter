@@ -1,4 +1,5 @@
 import os
+from typing import Any, cast
 
 import anthropic
 
@@ -39,7 +40,7 @@ def chat(messages: list[dict], model: str = DEFAULT_MODEL, timeout: float = 300)
             model=model,
             max_tokens=16000,
             system=system,
-            messages=convo,
+            messages=cast(Any, convo),
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         )
@@ -59,5 +60,7 @@ def chat(messages: list[dict], model: str = DEFAULT_MODEL, timeout: float = 300)
 
 
 def chat_json(system: str, user: str, model: str = DEFAULT_MODEL, timeout: float = 300) -> dict:
-    content = chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model=model, timeout=timeout)
+    content = chat(
+        [{"role": "system", "content": system}, {"role": "user", "content": user}], model=model, timeout=timeout
+    )
     return llm_errors.parse_json_object(content, AnthropicError, "Claude")

@@ -13,6 +13,7 @@ def _job(**overrides):
 
 # --- append_matches ----------------------------------------------------
 
+
 def test_append_matches_writes_to_matched_jobs():
     appended = saver.append_matches([_job()])
 
@@ -51,6 +52,7 @@ def test_append_matches_propagates_persistence_failures_without_a_false_success(
 
 # --- append_saved --------------------------------------------------------
 
+
 def test_append_saved_writes_to_saved_positions():
     returned = saver.append_saved(_job())
 
@@ -82,6 +84,7 @@ def test_append_saved_propagates_persistence_failures_without_a_false_success(mo
 
 
 # --- append_applied -------------------------------------------------------
+
 
 def test_append_applied_writes_to_applied_positions():
     returned = saver.append_applied(_job())

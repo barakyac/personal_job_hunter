@@ -140,14 +140,12 @@ def test_extract_fields_flags_a_hallucinated_value(monkeypatch):
 # snippet>", and "Software Engineer at Check Point Software Technologies..."
 # produced company="Apple" (also from the snippet) with an empty title.
 QUESTAR_SUBJECT = (
-    "QA Automation Engineer at Questar Auto Technologies and 10 more jobs "
-    "in Tel Aviv-Yafo for you. Apply Now."
+    "QA Automation Engineer at Questar Auto Technologies and 10 more jobs in Tel Aviv-Yafo for you. Apply Now."
 )
 QUESTAR_SNIPPET = 'עידור מחשבים בע"מ is hiring'
 
 CHECK_POINT_SUBJECT = (
-    "Software Engineer at Check Point Software Technologies and 10 more jobs "
-    "in Tel Aviv-Yafo for you. Apply Now."
+    "Software Engineer at Check Point Software Technologies and 10 more jobs in Tel Aviv-Yafo for you. Apply Now."
 )
 CHECK_POINT_SNIPPET = "Apple is hiring"
 
@@ -230,7 +228,10 @@ def test_extract_opportunity_fields_flags_unverified_value_from_llm_path(monkeyp
         ollama_client,
         "chat_json",
         lambda system, user, model=job_extract.DEFAULT_MODEL: {
-            "company": "Mars Security", "title": "Senior Software Engineer", "location": "Jupiter", "salary": ""
+            "company": "Mars Security",
+            "title": "Senior Software Engineer",
+            "location": "Jupiter",
+            "salary": "",
         },
     )
 

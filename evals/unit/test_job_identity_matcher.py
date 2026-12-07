@@ -16,11 +16,13 @@ def test_is_stateless_a_fresh_instance_behaves_the_same():
 
 def test_identity_key_is_normalized_company_and_title():
     assert matcher.identity_key({"company": "  Acme  ", "title": "Backend\nEngineer"}) == (
-        "acme", "backend engineer",
+        "acme",
+        "backend engineer",
     )
 
 
 # --- malformed input never raises -------------------------------------------
+
 
 def test_canonicalize_link_treats_a_non_string_as_empty():
     assert matcher.canonicalize_link(123) == ""
@@ -38,6 +40,7 @@ def test_find_tracked_does_not_crash_on_a_malformed_candidate():
 
 
 # --- find_tracked: pure, takes the three record lists explicitly --------
+
 
 def test_find_tracked_is_none_when_nothing_is_tracked():
     assert matcher.find_tracked(_job(), matched=[], saved=[], applied=[]) is None
@@ -91,6 +94,7 @@ def test_find_tracked_prefers_the_furthest_along_bucket_when_tracked_in_all_thre
 
 # --- tracked_identities ---------------------------------------------------
 
+
 def test_tracked_identities_covers_all_three_lists_with_canonical_links():
     matched = [{"company": "A", "title": "T1", "link": "https://a.example/1"}]
     saved = [{"company": "B", "title": "T2", "link": ""}]
@@ -105,6 +109,7 @@ def test_tracked_identities_covers_all_three_lists_with_canonical_links():
 
 
 # --- find_index / find_corresponding --------------------------------------
+
 
 def test_find_index_falls_back_to_identity_when_no_link():
     records = [{"company": "Acme", "title": "Backend Engineer", "link": ""}]

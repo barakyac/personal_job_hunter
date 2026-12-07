@@ -5,11 +5,25 @@ import streamlit as st
 from src import fit_analysis, llm_providers, resume_extract, storage
 
 RESUME_KEY = "resume_text_area"
+# Both callers that rebuild personal context (_remove_personal_file below,
+# and the "Add supporting document" handler in render()) immediately follow
+# with st.rerun() - a st.warning() drawn right before that rerun is wiped
+# before the user can see it (see src/matches_view.py's _score(), which hit
+# the same bug and documents it: "No st.rerun() here: it would wipe the
+# warnings/success message just drawn above before the user can see
+# them."). Unlike _score(), both call sites here genuinely need the rerun
+# (closing the remove-confirmation dialog; resetting the upload widget), so
+# the skipped-file list is stashed here instead and read back by render()
+# on the next run, the same cross-rerun pattern mail_view.py's *_ERROR_KEY
+# session-state dicts use.
+PERSONAL_CONTEXT_SKIPPED_KEY = "personal_context_skipped_files"
 
 
 def _remove_personal_file(filename: str) -> None:
     storage.delete_personal_file(filename)
-    _rebuild_personal_context()
+    skipped = _rebuild_personal_context()
+    if skipped:
+        st.session_state[PERSONAL_CONTEXT_SKIPPED_KEY] = skipped
 
 
 @st.dialog("Remove this document?")
@@ -44,9 +58,7 @@ def render() -> None:
     # Defaults to Edit so the raw text area is there on first load (and for
     # every existing caller/test that writes to it directly) - Preview is an
     # explicit opt-in for a cleaner read, not a replacement for editing.
-    mode = st.segmented_control(
-        "Resume view", ["Edit", "Preview"], default="Edit", key="resume_view_mode"
-    )
+    mode = st.segmented_control("Resume view", ["Edit", "Preview"], default="Edit", key="resume_view_mode")
     mode = mode or "Edit"
 
     if mode == "Preview":
@@ -58,9 +70,10 @@ def render() -> None:
     else:
         uploaded = st.file_uploader("Upload resume (PDF or DOCX)", type=["pdf", "docx"])
         if st.button("Use uploaded file", disabled=uploaded is None):
+            assert uploaded is not None
             try:
                 text = resume_extract.extract_text(uploaded)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - pypdf/python-docx raise many different error types for a malformed upload
                 st.error(f"Could not read {uploaded.name}: {exc}")
             else:
                 storage.save_resume_original(uploaded.getvalue(), uploaded.name)
@@ -85,6 +98,12 @@ def render() -> None:
 
     st.divider()
     st.subheader("Supporting documents")
+    skipped = st.session_state.pop(PERSONAL_CONTEXT_SKIPPED_KEY, None)
+    if skipped:
+        st.warning(
+            f"Couldn't re-read {', '.join(skipped)} while rebuilding fit-scoring context - "
+            "it may need to be re-uploaded."
+        )
     st.caption(
         "Cover letters, certifications, portfolio notes - anything beyond the "
         "resume that should inform fit scoring. Every file here is folded into "
@@ -98,13 +117,16 @@ def render() -> None:
         key=f"personal_file_uploader_{uploader_version}",
     )
     if st.button("Add supporting document", disabled=extra_uploaded is None):
+        assert extra_uploaded is not None
         try:
             resume_extract.extract_text(extra_uploaded)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - same as render()'s resume-upload handler above
             st.error(f"Could not read {extra_uploaded.name}: {exc}")
         else:
             storage.save_personal_file(extra_uploaded.getvalue(), extra_uploaded.name)
-            _rebuild_personal_context()
+            skipped = _rebuild_personal_context()
+            if skipped:
+                st.session_state[PERSONAL_CONTEXT_SKIPPED_KEY] = skipped
             st.session_state["personal_uploader_version"] = uploader_version + 1
             st.success(f"Added {extra_uploaded.name}.")
             st.rerun()
@@ -138,18 +160,28 @@ def render() -> None:
     _render_fit_list(applied)
 
 
-def _rebuild_personal_context() -> None:
+def _rebuild_personal_context() -> list[str]:
+    """Re-extracts text from every supporting document on disk and saves
+    the combined context fit-scoring reads. Returns the filenames (if any)
+    that failed to re-parse - skipped rather than failing the whole
+    rebuild, but reported back to the caller instead of a previously-good
+    file silently stopping to contribute to fit-scoring context with no
+    way for the user to discover it (the same silent-drop risk the
+    upload-time st.error above already guards against)."""
     parts = []
+    skipped = []
     for path in storage.list_personal_files():
         buf = io.BytesIO(path.read_bytes())
         buf.name = path.name
         try:
             text = resume_extract.extract_text(buf)
-        except Exception:
+        except Exception:  # noqa: BLE001 - same as render()'s resume-upload handler above; skip a file this can't parse rather than fail the whole rebuild
+            skipped.append(path.name)
             continue
         if text.strip():
             parts.append(f"--- {path.name} ---\n{text}")
     storage.save_personal_context("\n\n".join(parts))
+    return skipped
 
 
 def _run_batch_analysis(loader, saver, filter_status: str | None, provider: dict) -> None:
@@ -159,10 +191,7 @@ def _run_batch_analysis(loader, saver, filter_status: str | None, provider: dict
         return
 
     records = loader()
-    targets = [
-        i for i, r in enumerate(records)
-        if not filter_status or (r.get("status") or "") == filter_status
-    ]
+    targets = [i for i, r in enumerate(records) if not filter_status or (r.get("status") or "") == filter_status]
     if not targets:
         st.info("Nothing to analyze.")
         return

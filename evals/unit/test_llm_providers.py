@@ -7,7 +7,7 @@ from src import llm_providers, ollama_client
 
 
 def test_providers_dict_shape():
-    for name, provider in llm_providers.PROVIDERS.items():
+    for provider in llm_providers.PROVIDERS.values():
         assert set(provider.keys()) == {"module", "model", "fast_model", "label", "fast_label", "needs_key"}
         assert hasattr(provider["module"], "chat")
         assert hasattr(provider["module"], "chat_json")
