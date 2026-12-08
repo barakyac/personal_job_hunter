@@ -3,12 +3,16 @@ from email.utils import parsedate_to_datetime
 
 from src import ollama_client, storage
 
-# Classifying a handful of short emails against a fixed list of statuses is
-# much closer to job_extract's "simple structured copying" than to
-# fit_analysis's open-ended judgment call - the 4b model is ~3x faster than
-# ollama_client.DEFAULT_MODEL (9b) and was fine on this narrower task, which
-# matters a lot once "Analyze all" is looping it over every company serially.
-DEFAULT_MODEL = "qwen3.5:4b"
+# Previously ran on job_extract's fast 4b tier, on the theory that
+# classifying a handful of short emails against a fixed list of statuses is
+# closer to "simple structured copying" than to fit_analysis's open-ended
+# judgment call. In practice this is exactly the kind of judgment call the
+# 4b model gets wrong in ways that matter - e.g. the STATUS_DEFINITIONS
+# wording above exists because it previously misread a "screening
+# interview" email as the later Interview stage - so this now uses the
+# stronger default model, accepting that "Analyze all" takes longer looping
+# over every company serially.
+DEFAULT_MODEL = ollama_client.DEFAULT_MODEL
 
 SYSTEM_PROMPT = (
     "You are a precise job-application assistant. You read a short batch of emails "

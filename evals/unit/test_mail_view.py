@@ -187,6 +187,34 @@ def test_selecting_claude_routes_untracked_scan_through_anthropic_client_fast_ti
     assert calls[-1] == (anthropic_client.DEFAULT_MODEL, anthropic_client)
 
 
+def test_analyze_uses_the_quality_tier_not_the_fast_tier(monkeypatch):
+    # Mail-thread classification (the "Analyze"/"Analyze all" buttons) must
+    # route through provider["model"] (Ollama: qwen3.5:9b), not
+    # provider["fast_model"] (qwen3.5:4b) - see mail_analysis.DEFAULT_MODEL's
+    # own comment for why the 4b tier was dropped for this judgment-call
+    # task. For Claude/ChatGPT "model"/"fast_model" are the same value, so
+    # this only proves the routing for the provider where the two tiers
+    # actually differ.
+    _connect_with_acme_email(monkeypatch)
+
+    calls = []
+
+    def fake_analyze(
+        company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None
+    ):
+        calls.append((model, provider))
+        return {"action": "none", "new_status": "", "reason": ""}
+
+    monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
+
+    at = AppTest.from_function(_render_mail).run()
+    at.expander[0].expanded = True
+    at = at.button(key="analyze_mail_Acme").click().run()
+
+    assert not at.exception
+    assert calls[-1] == (ollama_client.DEFAULT_MODEL, ollama_client)
+
+
 def test_status_bar_degrades_gracefully_when_profile_lookup_fails(monkeypatch):
     _connect()
     from src import mail_view

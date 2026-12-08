@@ -74,6 +74,12 @@ REJECTION_KEYWORDS = [
     "not selected",
     "not be proceeding",
     "position has been filled",
+    # A common Ashby ATS rejection template phrases this as moving forward
+    # with other candidates *generically* ("whose experience more closely
+    # matches what we need"), with no "other"/"other candidates" anywhere in
+    # the sentence - missed every keyword above on a real rejection email
+    # seen live.
+    "experience more closely matches",
 ]
 
 # New-opportunity alert emails (job boards / recruiters), not tied to a

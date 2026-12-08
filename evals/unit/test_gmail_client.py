@@ -131,6 +131,26 @@ def test_looks_like_rejection():
     assert not gmail_client.looks_like_rejection("Thanks for applying! We'll be in touch.")
 
 
+def test_looks_like_rejection_catches_ashby_style_rejection_with_no_other_candidates_wording():
+    # Regression for a real rejection email that none of the existing
+    # keywords caught: "We've decided to move forward with candidates whose
+    # experience more closely matches what we need for this role right
+    # now." - a rejection, but phrased with no "other"/"other candidates"
+    # anywhere, and no other existing keyword either.
+    assert gmail_client.looks_like_rejection(
+        "We reviewed your application carefully. We've decided to move forward with candidates "
+        "whose experience more closely matches what we need for this role right now."
+    )
+
+
+def test_looks_like_rejection_does_not_flag_a_plain_forward_progress_update():
+    # Guard against the new keyword over-matching: genuinely moving a
+    # candidate's own application forward must not read as a rejection.
+    assert not gmail_client.looks_like_rejection(
+        "Great news - we'd like to move you forward to the next round of interviews."
+    )
+
+
 def test_requested_scopes_are_exactly_openid_email_and_gmail_readonly():
     """This app requests exactly these three scopes - no more, no less -
     so the OAuth consent screen only ever lists what's actually needed."""
@@ -712,6 +732,48 @@ def test_search_messages_rechecks_full_body_when_snippet_misses_a_rejection():
     service = _FakeServiceByFormat({"messages": [{"id": "1"}]}, get_responses)
 
     messages = gmail_client.search_messages('"Koda.security"', service=service)
+
+    assert messages[0]["looks_like_rejection"] is True
+    assert messages[0]["snippet"] == metadata_msg["snippet"]  # the full body is never surfaced
+
+
+def test_search_messages_rechecks_full_body_for_an_ashby_style_rejection_with_no_other_candidates_wording():
+    """Regression for another real rejection email, from a different ATS
+    (Ashby) than the Koda.security one above: its snippet cuts off before
+    reaching the rejection sentence, and that sentence itself ("...decided
+    to move forward with candidates whose experience more closely matches
+    what we need for this role right now...") has no "other"/"other
+    candidates" wording either - the keyword gap this regression guards,
+    on top of the full-body-cutoff gap the Koda.security test guards."""
+    metadata_msg = {
+        "id": "1",
+        "threadId": "t1",
+        "snippet": "Hi Jordan, Thank you for your interest in the Backend Developer role and for taking the",
+        "payload": {
+            "headers": [
+                {"name": "Subject", "value": "Your application to Acme"},
+                {"name": "From", "value": "no-reply@ashbyhq.com"},
+                {"name": "Date", "value": "Mon, 30 Nov 2026 13:46:00 +0000"},
+            ]
+        },
+    }
+    full_msg = {
+        "id": "1",
+        "payload": {
+            "mimeType": "text/plain",
+            "body": {
+                "data": _b64(
+                    "We reviewed your application carefully. We've decided to move forward with "
+                    "candidates whose experience more closely matches what we need for this role "
+                    "right now."
+                )
+            },
+        },
+    }
+    get_responses = {("1", "metadata"): metadata_msg, ("1", "full"): full_msg}
+    service = _FakeServiceByFormat({"messages": [{"id": "1"}]}, get_responses)
+
+    messages = gmail_client.search_messages('"Acme"', service=service)
 
     assert messages[0]["looks_like_rejection"] is True
     assert messages[0]["snippet"] == metadata_msg["snippet"]  # the full body is never surfaced

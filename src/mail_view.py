@@ -455,14 +455,14 @@ def _analyze_company(company: str, messages: list[dict], provider: dict) -> None
 
     current_status = applied[index].get("status") or "Applied"
     applied_on = applied[index].get("date_applied") or ""
-    with st.spinner(f"Asking {provider['fast_label']} about {company}..."):
+    with st.spinner(f"Asking {provider['label']} about {company}..."):
         try:
             suggestion = mail_analysis.analyze_company_mail(
                 company,
                 current_status,
                 messages,
                 applied_on=applied_on,
-                model=provider["fast_model"],
+                model=provider["model"],
                 provider=provider["module"],
             )
         except llm_errors.LLMError as exc:
@@ -1208,7 +1208,7 @@ def render() -> None:
         st.subheader(f"Application updates ({companies_with_mail})")
 
         if analyzable_companies and st.button(
-            f"Analyze all applications ({provider['fast_label']})", key="analyze_all_mail_btn"
+            f"Analyze all applications ({provider['label']})", key="analyze_all_mail_btn"
         ):
             _analyze_all_companies(analyzable_companies, results, provider)
 
@@ -1225,7 +1225,7 @@ def render() -> None:
                     for msg in company_result:
                         _render_message(msg)
                     if st.button(
-                        f"Analyze ({provider['fast_label']})",
+                        f"Analyze ({provider['label']})",
                         key=f"analyze_mail_{company}",
                     ):
                         _analyze_company(company, company_result, provider)
