@@ -1054,6 +1054,35 @@ def test_get_message_full_text_strips_html_tags_and_caps_length():
     assert len(result) == gmail_client._FULL_TEXT_CHAR_LIMIT
 
 
+def test_get_message_full_text_drops_style_block_before_truncating():
+    # A real ATS template's <head><style>...</style></head> can run past
+    # _FULL_TEXT_CHAR_LIMIT on its own - if that CSS weren't dropped before
+    # the length cap, the paragraph naming the company (after the style
+    # block) would be truncated away entirely, reproducing the exact
+    # company-vanishes-silently bug this function exists to fix.
+    style_block = f"<style>{'.foo{color:red;}' * 400}</style>"
+    payload = {
+        "mimeType": "text/html",
+        "body": {"data": _b64(f"<head>{style_block}</head><body><p>Thanks for applying to Acme Corp!</p></body>")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    result = gmail_client.get_message_full_text("1", service=service)
+
+    assert "color:red" not in result
+    assert "Acme Corp" in result
+
+
+def test_get_message_full_text_unescapes_html_entities():
+    payload = {
+        "mimeType": "text/html",
+        "body": {"data": _b64("<p>Thanks for applying to AT&amp;T!</p>")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    assert gmail_client.get_message_full_text("1", service=service) == "Thanks for applying to AT&T!"
+
+
 def test_get_message_full_text_wraps_api_errors():
     class _RaisingMessages:
         def get(self, **kwargs):

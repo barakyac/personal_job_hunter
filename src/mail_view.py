@@ -1243,7 +1243,15 @@ def render() -> None:
         for company in scan_companies:
             company_result = results.get(company)
             with st.expander(company):
-                if isinstance(company_result, Exception):
+                if company not in results:
+                    # Not a real scan result - this company was excluded as
+                    # final_companies the last time a scan ran and has since
+                    # been reconsidered back to an active status, so Gmail
+                    # has never actually been queried for it. Must not show
+                    # the same "No matching emails found." caption a real
+                    # empty scan gets, which would read as a false negative.
+                    st.caption("Not scanned yet - click Rescan applications above.")
+                elif isinstance(company_result, Exception):
                     st.error(str(company_result))
                 elif not company_result:
                     st.caption("No matching emails found.")

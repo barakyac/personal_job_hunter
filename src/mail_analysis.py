@@ -3,15 +3,10 @@ from email.utils import parsedate_to_datetime
 
 from src import ollama_client, storage
 
-# Previously ran on job_extract's fast 4b tier, on the theory that
-# classifying a handful of short emails against a fixed list of statuses is
-# closer to "simple structured copying" than to fit_analysis's open-ended
-# judgment call. In practice this is exactly the kind of judgment call the
-# 4b model gets wrong in ways that matter - e.g. the STATUS_DEFINITIONS
-# wording below exists because it previously misread a "screening
-# interview" email as the later Interview stage - so this now uses the
-# stronger default model, accepting that "Analyze all" takes longer looping
-# over every company serially.
+# Uses the stronger default model, not job_extract's fast tier: classifying
+# mail against the STATUS_DEFINITIONS below is a judgment call (see that
+# comment), not job_extract's "simple structured copying" - accepting that
+# "Analyze all" takes longer looping over every company serially.
 DEFAULT_MODEL = ollama_client.DEFAULT_MODEL
 
 SYSTEM_PROMPT = (

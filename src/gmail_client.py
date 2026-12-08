@@ -1,4 +1,5 @@
 import base64
+import html
 import json
 import os
 import re
@@ -618,12 +619,10 @@ def _decode_body_part(part: dict) -> str:
 
 def _extract_body_text(payload: dict) -> str:
     """Walk a message's MIME parts and concatenate every text/plain and
-    text/html part's decoded body, raw HTML markup included -
-    get_message_link needs that raw markup intact to recover href URLs via
-    _best_job_link. What each caller does with the result differs:
-    get_message_link and _recheck_rejection_against_full_body discard it
-    immediately after deriving a URL/bool; get_message_full_text hands it
-    back to its own caller (tags stripped, length capped)."""
+    text/html part's decoded body, raw HTML markup included - a caller that
+    needs to recover href URLs (see _best_job_link) needs that markup
+    intact; stripping tags/capping length, if a caller wants that, is left
+    to it rather than done here."""
     mime_type = payload.get("mimeType", "")
     if mime_type in ("text/plain", "text/html"):
         return _decode_body_part(payload)
@@ -767,6 +766,7 @@ def get_message_link(msg_id: str, service=None, company: str = "", title: str = 
 
 
 _TAG_RE = re.compile(r"<[^>]+>")
+_STYLE_SCRIPT_HEAD_RE = re.compile(r"(?is)<(style|script|head)\b.*?</\1>")
 _WHITESPACE_RE = re.compile(r"\s+")
 
 # Plenty for the opening paragraphs an ATS confirmation buries its company
@@ -790,18 +790,22 @@ def get_message_full_text(msg_id: str, service=None) -> str:
     caller, not something this function enforces. HTML tags are stripped and
     the result capped to _FULL_TEXT_CHAR_LIMIT chars: the one current caller
     feeds this into an LLM classification prompt, not into get_message_link's
-    raw-markup link extraction, so there's no need to keep the tags. Raises
-    GmailError if the fetch itself fails, the same as get_message_link -
-    unlike _recheck_rejection_against_full_body, which always has a
-    snippet-based result to fall back to and so swallows the failure and
-    reports it back a different way; this one leaves the fallback behavior
-    to the caller."""
+    raw-markup link extraction, so there's no need to keep the tags - instead
+    <style>/<script>/<head> blocks are dropped outright before tag-stripping,
+    since an HTML-only template's inlined CSS can otherwise run past the char
+    cap and push the actual company-naming paragraph out of the window
+    entirely. Raises GmailError if the fetch itself fails, the same as
+    get_message_link - unlike _recheck_rejection_against_full_body, which
+    always has a snippet-based result to fall back to and so swallows the
+    failure and reports it back a different way; this one leaves the
+    fallback behavior to the caller."""
     service = service or get_service()
     try:
         msg = service.users().messages().get(userId="me", id=msg_id, format="full").execute()
     except Exception as exc:
         raise GmailError(f"Could not read message {msg_id}: {exc}") from exc
-    text = _WHITESPACE_RE.sub(" ", _TAG_RE.sub(" ", _extract_body_text(msg.get("payload", {})))).strip()
+    body = _STYLE_SCRIPT_HEAD_RE.sub(" ", _extract_body_text(msg.get("payload", {})))
+    text = html.unescape(_WHITESPACE_RE.sub(" ", _TAG_RE.sub(" ", body))).strip()
     return text[:_FULL_TEXT_CHAR_LIMIT]
 
 

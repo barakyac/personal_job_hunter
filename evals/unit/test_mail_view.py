@@ -1,7 +1,7 @@
 from cryptography.fernet import Fernet
 from streamlit.testing.v1 import AppTest
 
-from src import fit_analysis, gmail_client, job_extract, mail_analysis, ollama_client, storage
+from src import fit_analysis, gmail_client, job_extract, llm_errors, mail_analysis, ollama_client, storage
 
 
 def _render_mail():
@@ -1865,6 +1865,83 @@ def test_analyze_all_button_hidden_when_every_company_is_at_a_final_outcome(monk
     assert not any(q.startswith('subject:"Globex"') for q in queried_companies)
     assert any("Application updates (0)" in s.value for s in at.subheader)
     assert any("1 completed application hidden" in c.value for c in at.caption)
+
+
+def test_reconsidered_company_shows_not_scanned_instead_of_no_matching_emails(monkeypatch):
+    # Globex starts fully Rejected, so the auto-scan excludes it from
+    # scan_companies entirely and `results` never gets an entry for it.
+    # Once the user reconsiders it back to Applied (e.g. on the
+    # Applications page), it re-enters scan_companies on the next rerun,
+    # but no rescan has happened yet - `results.get("Globex")` is still
+    # None. That must render as "not scanned yet", not the same
+    # "No matching emails found." caption a real empty scan gets, which
+    # would misreport a company Gmail was never actually queried for.
+    _connect()
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    storage.save_applied([{"company": "Globex", "title": "Frontend", "status": "Rejected"}])
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+    monkeypatch.setattr(gmail_client, "search_messages", lambda query, service=None, max_results=5: [])
+
+    at = AppTest.from_function(_render_mail).run()
+    assert not at.exception
+
+    storage.save_applied([{"company": "Globex", "title": "Frontend", "status": "Applied"}])
+    at = at.run()
+
+    assert not at.exception
+    assert any("Not scanned yet" in c.value for c in at.caption)
+    assert not any(c.value == "No matching emails found." for c in at.caption)
+
+
+def test_find_untracked_applications_full_body_retry_classification_failure_is_reported(monkeypatch):
+    # The full-body fetch can succeed while the retry's own extract_fields
+    # call raises LLMError (model down, bad response, etc). Without its own
+    # except clause this would propagate out of the scan loop uncaught -
+    # exactly the silent-failure shape the other branches in this function
+    # already guard against, so this one needs the same regression test.
+    _connect_for_unlisted_scan(monkeypatch)
+
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "id": "app-1",
+                    "thread_id": "t1",
+                    "subject": "We Got It: Thanks for applying for Senior Software Engineer",
+                    "sender": "careers@acme.example",
+                    "date": "Mon, 1 Jan 2026",
+                    "snippet": "Thanks so much for your interest - we'll follow up soon with next steps.",
+                    "looks_like_rejection": False,
+                }
+            ]
+            if "thanks for applying" in query
+            else []
+        ),
+    )
+
+    def extract_snippet_then_fail(description, model=job_extract.DEFAULT_MODEL, provider=None):
+        if "a paragraph further down" in description:
+            raise llm_errors.LLMError("model unavailable")
+        return {"company": "", "title": "", "location": "", "salary": ""}
+
+    monkeypatch.setattr(job_extract, "extract_fields", extract_snippet_then_fail)
+    monkeypatch.setattr(
+        gmail_client,
+        "get_message_full_text",
+        lambda msg_id, service=None: "...a paragraph further down naming Acme Corp as the hiring company.",
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert any("Untracked applications (0)" in s.value for s in at.subheader)
+    assert not any(b.key == "add_unlisted_app-1" for b in at.button)
+    assert any("model unavailable" in w.value for w in at.warning)
 
 
 def _connect_with_two_opportunities(monkeypatch) -> None:
