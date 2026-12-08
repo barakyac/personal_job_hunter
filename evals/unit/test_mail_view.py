@@ -1066,48 +1066,24 @@ def test_approving_a_non_rejected_status_does_not_touch_rejected_from_stage(monk
     assert "rejected_from_stage" not in applied[0]
 
 
-def test_approving_a_status_change_off_rejected_clears_rejected_from_stage(monkeypatch):
-    _connect()
+def test_apply_suggestion_off_rejected_clears_rejected_from_stage():
+    # A company's "Application updates" row (and with it, the per-company
+    # "Analyze" button and _render_manual_status_control) is hidden entirely
+    # once it's fully at a final outcome (see "completed applications hidden"
+    # above) - so a Rejected-company reconsideration can no longer reach
+    # _apply_suggestion through Mail Inbox's own UI the way this test used
+    # to drive it. The underlying behavior (clearing a stale
+    # rejected_from_stage once something moves the status off Rejected) is
+    # still real - e.g. via the Applications page's Table view - so it's
+    # still worth guarding directly at the function level.
     from src import mail_view
 
-    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
     storage.save_applied(
         [{"company": "Acme", "title": "Backend", "status": "Rejected", "rejected_from_stage": "Applied"}]
     )
-    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
-    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
-    monkeypatch.setattr(
-        gmail_client,
-        "search_messages",
-        lambda query, service=None, max_results=5: (
-            [
-                {
-                    "subject": "We'd like to reconsider your application",
-                    "sender": "hr@acme.com",
-                    "date": "Mon, 1 Jan 2026",
-                    "snippet": "We'd like to move forward after all.",
-                    "looks_like_rejection": False,
-                }
-            ]
-            if query.startswith('subject:"Acme"')
-            else []
-        ),
-    )
 
-    def fake_analyze(
-        company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None
-    ):
-        assert current_status == "Rejected"
-        return {"action": "update_status", "new_status": "Interview", "reason": "They reversed course."}
+    assert mail_view._apply_suggestion("Acme", "Interview", "Rejected") is True
 
-    monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
-
-    at = AppTest.from_function(_render_mail).run()
-    at.expander[0].expanded = True
-    at = at.button(key="analyze_mail_Acme").click().run()
-    at = at.button(key="approve_status_Acme_panel").click().run()
-
-    assert not at.exception
     applied = storage.load_applied()
     assert applied[0]["status"] == "Interview"
     assert "rejected_from_stage" not in applied[0]
@@ -1730,17 +1706,23 @@ def test_analyze_all_skips_a_company_only_once_every_one_of_its_applications_is_
     assert any("found for 'Globex'" in e.value for e in at.error)
 
 
-def test_per_company_analyze_button_stays_available_for_a_final_outcome_company(monkeypatch):
-    # The per-company "Analyze" button must never be hidden by a final
-    # outcome, unlike "Analyze all" above - mail can still reverse one
-    # (e.g. a company reconsidering a rejection, see
-    # test_approving_a_status_change_off_rejected_clears_rejected_from_
-    # stage), and that recheck is exactly what the manual button is for.
+def test_completed_company_row_is_hidden_from_application_updates(monkeypatch):
+    # A company every one of whose applications is at a final outcome
+    # (Offer/Rejected/Withdrawn) has nothing left to report - its row
+    # (messages, "Analyze" button, and the manual status control) is hidden
+    # from "Application updates" entirely, not just skipped by "Analyze
+    # all", so a long-settled application doesn't clutter the list forever.
+    # A still-active company must stay visible alongside it.
     _connect()
     from src import mail_view
 
     monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
-    storage.save_applied([{"company": "Globex", "title": "Frontend", "status": "Rejected"}])
+    storage.save_applied(
+        [
+            {"company": "Globex", "title": "Frontend", "status": "Rejected"},
+            {"company": "Acme", "title": "Backend", "status": "Applied"},
+        ]
+    )
     monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
     monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
     monkeypatch.setattr(
@@ -1756,7 +1738,7 @@ def test_per_company_analyze_button_stays_available_for_a_final_outcome_company(
                     "looks_like_rejection": False,
                 }
             ]
-            if query.startswith('subject:"Globex"')
+            if query.startswith(('subject:"Globex"', 'subject:"Acme"'))
             else []
         ),
     )
@@ -1764,7 +1746,13 @@ def test_per_company_analyze_button_stays_available_for_a_final_outcome_company(
     at = AppTest.from_function(_render_mail).run()
 
     assert not at.exception
-    assert any(b.key == "analyze_mail_Globex" for b in at.button)
+    assert any("Application updates (1)" in s.value for s in at.subheader)
+    assert any("1 completed application hidden" in c.value for c in at.caption)
+    assert not any(e.label == "Globex" for e in at.expander)
+    assert any(e.label == "Acme" for e in at.expander)
+    assert not any(b.key == "analyze_mail_Globex" for b in at.button)
+    assert any(b.key == "analyze_mail_Acme" for b in at.button)
+    assert not any(s.key == "manual_status_Globex" for s in at.selectbox)
 
 
 def test_analyze_all_button_hidden_when_every_company_is_at_a_final_outcome(monkeypatch):

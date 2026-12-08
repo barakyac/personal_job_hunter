@@ -1180,18 +1180,14 @@ def render() -> None:
     elif results:
         # A company every one of whose applications is already at a final
         # outcome (Offer/Rejected/Withdrawn) has nowhere left for mail to
-        # move anything to, so "Analyze all" skips it rather than spend a
-        # model call re-checking mail for a status change that can't
-        # happen. Checked across *every* record for the company, not just
-        # "exactly one" - a company can have two applications (different
-        # roles), and it's only truly done once all of them are - a single
-        # still-active role must keep the whole company analyzable even if
-        # another role there was already rejected. The per-company
-        # "Analyze" button is unaffected, for a manual recheck - mail can
-        # still reverse a final outcome (e.g. a rejection the company
-        # reconsiders), which is exactly the case a human-initiated recheck
-        # exists to catch; "Analyze all" skipping it is just about not
-        # burning an automated call on the common case where it can't.
+        # move anything to - this section hides it entirely (see
+        # visible_companies below), and "Analyze all" excludes it too, so
+        # neither spends a model call re-checking mail for a status change
+        # that can't happen. Checked across *every* record for the company,
+        # not just "exactly one" - a company can have two applications
+        # (different roles), and it's only truly done once all of them are -
+        # a single still-active role must keep the whole company visible and
+        # analyzable even if another role there was already rejected.
         company_statuses: dict[str, list[str]] = {}
         for r in applied:
             c = (r.get("company") or "").strip()
@@ -1201,11 +1197,25 @@ def render() -> None:
             c for c, statuses in company_statuses.items() if all(s in storage.OUTCOME_STATUSES for s in statuses)
         }
 
-        analyzable_companies = [
-            c for c in companies if isinstance(results.get(c), list) and results.get(c) and c not in final_companies
-        ]
-        companies_with_mail = sum(1 for c in companies if isinstance(results.get(c), list) and results.get(c))
+        # A completed company (every application at a final outcome) has
+        # nothing left to report here - hidden from this section entirely,
+        # not just skipped by "Analyze all" above, so a long-settled
+        # application doesn't clutter the list with a "No matching emails
+        # found" (or a stale old thread Gmail still matches) row forever.
+        # This also hides _render_manual_status_control for it - the
+        # Applications page's Table view (applied_view.render) still has an
+        # editable Status column covering every status, including a
+        # reconsideration moving a company back off Rejected/Offer/
+        # Withdrawn, so that control isn't lost, just relocated.
+        visible_companies = [c for c in companies if c not in final_companies]
+        hidden_count = len(companies) - len(visible_companies)
+
+        analyzable_companies = [c for c in visible_companies if isinstance(results.get(c), list) and results.get(c)]
+        companies_with_mail = sum(1 for c in visible_companies if isinstance(results.get(c), list) and results.get(c))
         st.subheader(f"Application updates ({companies_with_mail})")
+        if hidden_count:
+            plural = "" if hidden_count == 1 else "s"
+            st.caption(f"{hidden_count} completed application{plural} hidden - nothing left for mail to update.")
 
         if analyzable_companies and st.button(
             f"Analyze all applications ({provider['label']})", key="analyze_all_mail_btn"
@@ -1214,7 +1224,7 @@ def render() -> None:
 
         _render_pending_suggestions()
 
-        for company in companies:
+        for company in visible_companies:
             company_result = results.get(company)
             with st.expander(company):
                 if isinstance(company_result, Exception):
