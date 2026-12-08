@@ -21,7 +21,7 @@ from src import chat_view, gmail_client
 CURRENT_PAGE_KEY = "current_page"
 SHOW_ASSISTANT_KEY = "show_assistant"
 
-NAV_PAGES = ["Applications", "Matching Jobs", "Saved Jobs", "Mail Inbox", "Profile"]
+NAV_PAGES = ["Applications", "Matching Jobs", "Saved Jobs", "Apply", "Mail Inbox", "Profile"]
 
 _BASE_CSS = """
 <style>

@@ -16,7 +16,7 @@ def test_nav_renders_all_pages_plus_assistant_and_settings():
     at = AppTest.from_function(_render_nav).run()
 
     assert not at.exception
-    for page in ["Applications", "Saved Jobs", "Mail Inbox", "Profile"]:
+    for page in ["Applications", "Saved Jobs", "Apply", "Mail Inbox", "Profile"]:
         assert any(b.key == f"nav_{page}" for b in at.button)
     assert any(b.key == "nav_ask_assistant" for b in at.button)
     assert any(b.key == "nav_settings_btn" for b in at.button)
