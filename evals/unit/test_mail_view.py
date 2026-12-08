@@ -1599,8 +1599,7 @@ def test_approving_from_the_summary_updates_storage_and_clears_the_summary(monke
 def test_analyze_all_skips_companies_already_at_a_final_outcome(monkeypatch):
     """ "Analyze all" skips a company already at Offer/Rejected/Withdrawn -
     there's no stage left for mail to move it to, so re-running the model
-    on it would just burn an Ollama call for nothing. The per-company
-    "Analyze with AI" button is unaffected, for a manual recheck."""
+    on it would just burn an Ollama call for nothing."""
     _connect()
     from src import mail_view
 
@@ -1646,6 +1645,98 @@ def test_analyze_all_skips_companies_already_at_a_final_outcome(monkeypatch):
 
     assert not at.exception
     assert analyzed == ["Acme"]
+
+
+def test_analyze_all_skips_a_company_only_once_every_one_of_its_applications_is_final(monkeypatch):
+    # Regression for the multi-application gap: the old check only ever
+    # recognized a company as "done" when it had exactly one record, so a
+    # company with two applications (different roles) that were BOTH
+    # rejected was never skipped by "Analyze all" - it kept attempting mail
+    # that genuinely has nowhere left to move either role to. _analyze_
+    # company can't actually resolve a multi-record company either way (see
+    # its "ambiguous" docstring) - the gap's real cost is the wasted,
+    # doomed-to-fail attempt (and its "can't match" error) on a company
+    # that's fully done, so that's what this checks: Acme (both roles
+    # rejected) must be excluded from the attempt entirely, while Globex
+    # (one role rejected, one still Applied - not settled) must still be
+    # attempted, ambiguous match and all.
+    _connect()
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    storage.save_applied(
+        [
+            {"company": "Acme", "title": "Backend", "status": "Rejected", "rejected_from_stage": "Applied"},
+            {"company": "Acme", "title": "Frontend", "status": "Rejected", "rejected_from_stage": "Applied"},
+            {"company": "Globex", "title": "Backend", "status": "Rejected", "rejected_from_stage": "Applied"},
+            {"company": "Globex", "title": "Frontend", "status": "Applied"},
+        ]
+    )
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "subject": "Update",
+                    "sender": "hr@example.com",
+                    "date": "Mon, 1 Jan 2026",
+                    "snippet": "Some update.",
+                    "looks_like_rejection": False,
+                }
+            ]
+            if query.startswith(('subject:"Acme"', 'subject:"Globex"'))
+            else []
+        ),
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="analyze_all_mail_btn").click().run()
+
+    assert not at.exception
+    assert not any("found for 'Acme'" in c.value for c in at.caption) and not any(
+        "found for 'Acme'" in e.value for e in at.error
+    )
+    assert any("found for 'Globex'" in e.value for e in at.error)
+
+
+def test_per_company_analyze_button_stays_available_for_a_final_outcome_company(monkeypatch):
+    # The per-company "Analyze" button must never be hidden by a final
+    # outcome, unlike "Analyze all" above - mail can still reverse one
+    # (e.g. a company reconsidering a rejection, see
+    # test_approving_a_status_change_off_rejected_clears_rejected_from_
+    # stage), and that recheck is exactly what the manual button is for.
+    _connect()
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    storage.save_applied([{"company": "Globex", "title": "Frontend", "status": "Rejected"}])
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "subject": "Update",
+                    "sender": "hr@example.com",
+                    "date": "Mon, 1 Jan 2026",
+                    "snippet": "Some update.",
+                    "looks_like_rejection": False,
+                }
+            ]
+            if query.startswith('subject:"Globex"')
+            else []
+        ),
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert any(b.key == "analyze_mail_Globex" for b in at.button)
 
 
 def test_analyze_all_button_hidden_when_every_company_is_at_a_final_outcome(monkeypatch):
@@ -2080,6 +2171,105 @@ def test_find_untracked_applications_reports_a_classification_failure_distinctly
     assert any("Could not reach Ollama" in w.value for w in at.warning)
     assert any("Untracked applications (1)" in s.value for s in at.subheader)
     assert any(b.key == "add_unlisted_app-2" for b in at.button)
+    assert not any(b.key == "add_unlisted_app-1" for b in at.button)
+
+
+def test_find_untracked_applications_retries_full_body_when_snippet_has_no_company(monkeypatch):
+    # Regression for a real missed email: "We Got It: Thanks for applying
+    # for Senior Software Engineer" names the company only in a body
+    # paragraph past Gmail's ~200-char snippet preview, so subject+snippet
+    # extraction correctly comes back with no company and the message used
+    # to vanish from the results with no trace - the same silent-miscount
+    # shape already fixed above for outright classification failures. A
+    # full-body retry (gmail_client.get_message_full_text) must catch it.
+    _connect_for_unlisted_scan(monkeypatch)
+
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "id": "app-1",
+                    "thread_id": "t1",
+                    "subject": "We Got It: Thanks for applying for Senior Software Engineer",
+                    "sender": "careers@acme.example",
+                    "date": "Mon, 1 Jan 2026",
+                    "snippet": "Thanks so much for your interest - we'll follow up soon with next steps.",
+                    "looks_like_rejection": False,
+                }
+            ]
+            if "thanks for applying" in query
+            else []
+        ),
+    )
+
+    def extract_from_snippet_or_body(description, model=job_extract.DEFAULT_MODEL, provider=None):
+        if "Acme Corp" in description:
+            return {"company": "Acme Corp", "title": "Senior Software Engineer", "location": "", "salary": ""}
+        return {"company": "", "title": "", "location": "", "salary": ""}
+
+    monkeypatch.setattr(job_extract, "extract_fields", extract_from_snippet_or_body)
+    monkeypatch.setattr(
+        gmail_client,
+        "get_message_full_text",
+        lambda msg_id, service=None: "...a paragraph further down naming Acme Corp as the hiring company.",
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert any("Untracked applications (1)" in s.value for s in at.subheader)
+    assert any(b.key == "add_unlisted_app-1" for b in at.button)
+    assert any("Acme Corp" in c.value for c in at.caption)
+
+
+def test_find_untracked_applications_full_body_retry_failure_leaves_message_unfound(monkeypatch):
+    # The full-body retry is best-effort - a fetch failure (quota, network)
+    # must not crash the scan or raise a spurious classification error; it
+    # just leaves the message as still company-less, same as before the
+    # retry existed.
+    _connect_for_unlisted_scan(monkeypatch)
+
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "id": "app-1",
+                    "thread_id": "t1",
+                    "subject": "We Got It: Thanks for applying for Senior Software Engineer",
+                    "sender": "careers@acme.example",
+                    "date": "Mon, 1 Jan 2026",
+                    "snippet": "Thanks so much for your interest - we'll follow up soon with next steps.",
+                    "looks_like_rejection": False,
+                }
+            ]
+            if "thanks for applying" in query
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
+            "company": "",
+            "title": "",
+            "location": "",
+            "salary": "",
+        },
+    )
+
+    def raising_full_text(msg_id, service=None):
+        raise gmail_client.GmailError("boom")
+
+    monkeypatch.setattr(gmail_client, "get_message_full_text", raising_full_text)
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert any("Untracked applications (0)" in s.value for s in at.subheader)
     assert not any(b.key == "add_unlisted_app-1" for b in at.button)
 
 

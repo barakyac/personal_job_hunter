@@ -399,6 +399,33 @@ def _scan_unlisted_applications(provider: dict, window_days: int) -> None:
                 errors.append(f"{msg['subject']}: {exc}")
                 progress.progress((n + 1) / len(messages))
                 continue
+            if not fields.get("company"):
+                # Gmail's snippet is only a ~200-char preview - a verbose ATS
+                # confirmation template (observed live: "We Got It: Thanks
+                # for applying for Senior Software Engineer", which names the
+                # company only in a body paragraph past that cutoff) reads as
+                # company-less from the snippet alone and would otherwise
+                # vanish here with no trace, the same silent-miscount shape
+                # the LLMError branch above was already fixed for. Retry once
+                # against the message's actual full body before giving up -
+                # same fallback _recheck_rejection_against_full_body already
+                # uses for the mirror-image rejection-keyword case. Best-
+                # effort: a fetch failure here just leaves the message as
+                # still company-less, no worse off than before this retry
+                # existed.
+                try:
+                    body_text = gmail_client.get_message_full_text(msg["id"], service=service)
+                except gmail_client.GmailError:
+                    body_text = ""
+                if body_text:
+                    try:
+                        fields = job_extract.extract_fields(
+                            f"{msg['subject']}\n{body_text}", model=provider["fast_model"], provider=provider["module"]
+                        )
+                    except llm_errors.LLMError as exc:
+                        errors.append(f"{msg['subject']}: {exc}")
+                        progress.progress((n + 1) / len(messages))
+                        continue
             if fields.get("company") and not _application_already_tracked(fields["company"], fields.get("title", "")):
                 is_referral = gmail_client.looks_like_referral(f"{msg['subject']}\n{msg['snippet']}")
                 classified.append({"msg": msg, "fields": fields, "is_referral": is_referral})
@@ -1151,23 +1178,27 @@ def render() -> None:
     if not companies:
         st.info("No applied positions yet - add some on the Applied Positions page.")
     elif results:
-        # A company already at a final outcome (Offer/Rejected/Withdrawn)
-        # has nowhere left to move to, so "Analyze all" skips it rather
-        # than spend a model call re-checking mail for a status change
-        # that can't happen. Only applies when the company resolves to a
-        # single record - an ambiguous one (multiple records, see
-        # _analyze_company) is left in, since its outcome isn't settled
-        # either way. The per-company "Analyze" button is
-        # unaffected, for a manual recheck.
+        # A company every one of whose applications is already at a final
+        # outcome (Offer/Rejected/Withdrawn) has nowhere left for mail to
+        # move anything to, so "Analyze all" skips it rather than spend a
+        # model call re-checking mail for a status change that can't
+        # happen. Checked across *every* record for the company, not just
+        # "exactly one" - a company can have two applications (different
+        # roles), and it's only truly done once all of them are - a single
+        # still-active role must keep the whole company analyzable even if
+        # another role there was already rejected. The per-company
+        # "Analyze" button is unaffected, for a manual recheck - mail can
+        # still reverse a final outcome (e.g. a rejection the company
+        # reconsiders), which is exactly the case a human-initiated recheck
+        # exists to catch; "Analyze all" skipping it is just about not
+        # burning an automated call on the common case where it can't.
         company_statuses: dict[str, list[str]] = {}
         for r in applied:
             c = (r.get("company") or "").strip()
             if c:
                 company_statuses.setdefault(c, []).append(r.get("status") or "Applied")
         final_companies = {
-            c
-            for c, statuses in company_statuses.items()
-            if len(statuses) == 1 and statuses[0] in storage.OUTCOME_STATUSES
+            c for c, statuses in company_statuses.items() if all(s in storage.OUTCOME_STATUSES for s in statuses)
         }
 
         analyzable_companies = [

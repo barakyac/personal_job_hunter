@@ -757,6 +757,26 @@ def get_message_link(msg_id: str, service=None, company: str = "", title: str = 
     return _best_job_link(_extract_body_text(msg.get("payload", {})), company, title)
 
 
+def get_message_full_text(msg_id: str, service=None) -> str:
+    """Fetch one message's full body text, for a caller that needs a signal
+    which might sit past Gmail's ~200-char snippet preview - e.g. an ATS
+    application-confirmation template that opens with a paragraph of
+    boilerplate before naming the company, the same cutoff problem
+    _recheck_rejection_against_full_body exists to fix for rejection
+    keywords. The decoded text is returned for one-off use and is never
+    stored or surfaced, same guarantee get_message_link and that function
+    make for the body text they read. Raises GmailError if the fetch
+    itself fails - unlike those two (which swallow the failure and report
+    it back a different way, since they always have a snippet-based result
+    to fall back to), this leaves the fallback behavior to the caller."""
+    service = service or get_service()
+    try:
+        msg = service.users().messages().get(userId="me", id=msg_id, format="full").execute()
+    except Exception as exc:
+        raise GmailError(f"Could not read message {msg_id}: {exc}") from exc
+    return _extract_body_text(msg.get("payload", {}))
+
+
 def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> tuple[bool | None, str | None]:
     """looks_like_rejection on subject+snippet alone can miss a real
     rejection: Gmail's snippet is a ~200-char preview, and the one real

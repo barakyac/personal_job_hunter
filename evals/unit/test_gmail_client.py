@@ -947,6 +947,47 @@ def test_get_message_link_wraps_api_errors():
         gmail_client.get_message_link("1", service=_RaisingService())
 
 
+def test_get_message_full_text_returns_decoded_body():
+    payload = {
+        "mimeType": "text/plain",
+        "body": {"data": _b64("Thanks for applying! We're excited you want to join Acme Corp.")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    assert gmail_client.get_message_full_text("1", service=service) == (
+        "Thanks for applying! We're excited you want to join Acme Corp."
+    )
+
+
+def test_get_message_full_text_concatenates_multipart_body():
+    payload = {
+        "mimeType": "multipart/alternative",
+        "parts": [
+            {"mimeType": "text/plain", "body": {"data": _b64("Plain part.")}},
+            {"mimeType": "text/html", "body": {"data": _b64("<p>HTML part.</p>")}},
+        ],
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    assert gmail_client.get_message_full_text("1", service=service) == "Plain part.\n<p>HTML part.</p>"
+
+
+def test_get_message_full_text_wraps_api_errors():
+    class _RaisingMessages:
+        def get(self, **kwargs):
+            raise RuntimeError("boom")
+
+    class _RaisingService:
+        def users(self):
+            return self
+
+        def messages(self):
+            return _RaisingMessages()
+
+    with pytest.raises(gmail_client.GmailError):
+        gmail_client.get_message_full_text("1", service=_RaisingService())
+
+
 class _FakeContext:
     def __init__(self, ip_address=None, headers=None):
         self.ip_address = ip_address
