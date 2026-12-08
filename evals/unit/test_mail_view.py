@@ -1069,7 +1069,7 @@ def test_approving_a_non_rejected_status_does_not_touch_rejected_from_stage(monk
 def test_apply_suggestion_off_rejected_clears_rejected_from_stage():
     # A company's "Application updates" row (and with it, the per-company
     # "Analyze" button and _render_manual_status_control) is hidden entirely
-    # once it's fully at a final outcome (see "completed applications hidden"
+    # once it's fully at a final outcome (see "completed companies hidden"
     # above) - so a Rejected-company reconsideration can no longer reach
     # _apply_suggestion through Mail Inbox's own UI the way this test used
     # to drive it. The underlying behavior (clearing a stale
@@ -1133,6 +1133,65 @@ def test_approving_when_record_vanished_since_analyze_shows_warning_and_writes_n
 
     assert not at.exception
     assert storage.load_applied() == []
+
+
+def test_apply_suggestion_refuses_when_status_changed_since_analysis():
+    # _apply_suggestion already refuses when the record is gone entirely
+    # (test_approving_when_record_vanished_... above); it must refuse the
+    # same way when the record is still there but its status no longer
+    # matches current_status - most dangerously when something else (e.g.
+    # the Applications page, in another tab) already moved it to a final
+    # outcome (Offer/Rejected/Withdrawn) after this suggestion was
+    # generated. Applying the suggestion's new_status in that case would
+    # silently reverse the final outcome - the one status move this app
+    # must never make.
+    from src import mail_view
+
+    storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Rejected"}])
+
+    assert mail_view._apply_suggestion("Acme", "First Call", "Applied") is False
+
+    applied = storage.load_applied()
+    assert applied[0]["status"] == "Rejected"
+
+
+def test_pending_suggestion_hidden_once_company_becomes_final(monkeypatch):
+    # A "Needs Update" suggestion is generated while a company is still
+    # active, then the company is moved to a final outcome elsewhere
+    # (e.g. the Applications page, in another tab) before the user
+    # approves it. _render_pending_suggestions must stop showing - and
+    # offering to approve - that suggestion once the company is final, the
+    # same way the company's expander row already disappears: otherwise
+    # this would be the only remaining place a stale, backward-moving
+    # suggestion is still actionable.
+    _connect_with_acme_email(monkeypatch)
+
+    def fake_analyze(
+        company, current_status, messages, model=ollama_client.DEFAULT_MODEL, applied_on="", provider=None
+    ):
+        return {"action": "update_status", "new_status": "First Call", "reason": "Interview scheduled."}
+
+    monkeypatch.setattr(mail_analysis, "analyze_company_mail", fake_analyze)
+
+    at = AppTest.from_function(_render_mail).run()
+    at.expander[0].expanded = True
+    at = at.button(key="analyze_mail_Acme").click().run()
+    # _render_pending_suggestions runs before the expander loop that sets
+    # the suggestion, so the summary only picks it up on the next rerun -
+    # same as every other test of the summary that drives it through a
+    # button inside that loop (e.g. test_rescanning_clears_a_pending_suggestion).
+    at = at.run()
+    assert any("Needs Update (1)" in s.value for s in at.subheader)
+    assert any(b.key == "approve_status_Acme_summary" for b in at.button)
+
+    # Acme is reconsidered to Rejected elsewhere, without a rescan.
+    storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Rejected"}])
+    at = at.run()
+
+    assert not at.exception
+    assert not any("Needs Update" in s.value for s in at.subheader)
+    assert not any(b.key == "approve_status_Acme_summary" for b in at.button)
+    assert storage.load_applied()[0]["status"] == "Rejected"
 
 
 def _connect_with_one_opportunity(monkeypatch) -> None:
@@ -1747,7 +1806,7 @@ def test_completed_company_row_is_hidden_from_application_updates(monkeypatch):
 
     assert not at.exception
     assert any("Application updates (1)" in s.value for s in at.subheader)
-    assert any("1 completed application hidden" in c.value for c in at.caption)
+    assert any("1 completed company hidden" in c.value for c in at.caption)
     assert not any(e.label == "Globex" for e in at.expander)
     assert any(e.label == "Acme" for e in at.expander)
     assert not any(b.key == "analyze_mail_Globex" for b in at.button)
@@ -1783,6 +1842,44 @@ def test_final_companies_are_excluded_from_gmail_scanning(monkeypatch):
     monkeypatch.setattr(gmail_client, "search_messages", fake_search)
 
     at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert not any(q.startswith('subject:"Globex"') for q in queried_companies)
+    assert any(q.startswith('subject:"Acme"') for q in queried_companies)
+
+
+def test_final_companies_excluded_from_rescan_applications_button_too(monkeypatch):
+    # The auto-scan on first render and the "Rescan applications" button
+    # both pass scan_companies, not companies, to _scan_applications - this
+    # drives the button specifically (the auto-scan path is covered by
+    # test_final_companies_are_excluded_from_gmail_scanning above), so a
+    # regression that reverted just the button's call site would still be
+    # caught: Globex (fully Rejected) must never be queried by a manual
+    # rescan either, while Acme (still Applied) must be.
+    _connect()
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    storage.save_applied(
+        [
+            {"company": "Globex", "title": "Frontend", "status": "Rejected"},
+            {"company": "Acme", "title": "Backend", "status": "Applied"},
+        ]
+    )
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+
+    queried_companies = []
+
+    def fake_search(query, service=None, max_results=5):
+        queried_companies.append(query)
+        return []
+
+    monkeypatch.setattr(gmail_client, "search_messages", fake_search)
+
+    at = AppTest.from_function(_render_mail).run()
+    queried_companies.clear()
+    at = at.button(key="scan_gmail_btn").click().run()
 
     assert not at.exception
     assert not any(q.startswith('subject:"Globex"') for q in queried_companies)
@@ -1828,10 +1925,10 @@ def test_multi_record_company_with_one_active_role_stays_visible_in_render(monke
 
 
 def test_completed_applications_hidden_caption_pluralizes_for_multiple_companies(monkeypatch):
-    # The "N completed application(s) hidden" caption is a plain ternary -
+    # The "N completed compan(y/ies) hidden" caption is a plain ternary -
     # every other test of it only drives hidden_count == 1. Two fully-final
-    # companies must produce the plural "2 completed applications hidden",
-    # not "2 completed application hidden".
+    # companies must produce the plural "2 completed companies hidden",
+    # not "2 completed company hidden".
     _connect()
     from src import mail_view
 
@@ -1849,7 +1946,7 @@ def test_completed_applications_hidden_caption_pluralizes_for_multiple_companies
     at = AppTest.from_function(_render_mail).run()
 
     assert not at.exception
-    assert any("2 completed applications hidden" in c.value for c in at.caption)
+    assert any("2 completed companies hidden" in c.value for c in at.caption)
 
 
 def test_rejection_banner_excludes_a_stale_result_for_a_now_completed_company(monkeypatch):
@@ -1927,7 +2024,7 @@ def test_analyze_all_button_hidden_when_every_company_is_at_a_final_outcome(monk
     assert not any(b.key == "analyze_all_mail_btn" for b in at.button)
     assert not any(q.startswith('subject:"Globex"') for q in queried_companies)
     assert any("Application updates (0)" in s.value for s in at.subheader)
-    assert any("1 completed application hidden" in c.value for c in at.caption)
+    assert any("1 completed company hidden" in c.value for c in at.caption)
 
 
 def test_reconsidered_company_shows_not_scanned_instead_of_no_matching_emails(monkeypatch):

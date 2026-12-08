@@ -477,12 +477,17 @@ def _analyze_company(company: str, messages: list[dict], provider: dict) -> None
 
 def _apply_suggestion(company: str, new_status: str, current_status: str) -> bool:
     """Write the approved status change. Returns False (and leaves storage
-    untouched) if the underlying record can no longer be matched - e.g. it
-    was edited or removed elsewhere between analyzing and approving."""
+    untouched) if the underlying record can no longer be matched, or if its
+    status no longer matches current_status - either way it was edited or
+    removed elsewhere between analyzing and approving, most dangerously a
+    move to a final outcome (Offer/Rejected/Withdrawn) that a stale
+    suggestion generated before that move would otherwise silently reverse."""
     applied = storage.load_applied()
     index = storage.find_record_index(applied, company)
     st.session_state.get(ANALYSIS_KEY, {}).pop(company, None)
     if index is None:
+        return False
+    if (applied[index].get("status") or "Applied") != current_status:
         return False
     if new_status == "Rejected":
         applied[index]["rejected_from_stage"] = current_status
@@ -542,14 +547,23 @@ def _analyze_all_companies(companies: list[str], results: dict, provider: dict) 
     status_box.empty()
 
 
-def _render_pending_suggestions() -> None:
+def _render_pending_suggestions(final_companies: set[str]) -> None:
     """Compact, top-of-page review list of every pending "update status"
     suggestion - a short approve-or-dismiss pass over every company at
     once, instead of opening each one's expander individually. Uses its
     own widget-key suffix so it can coexist with the same suggestion also
-    being shown (and actionable) inside that company's expander below."""
+    being shown (and actionable) inside that company's expander below.
+
+    Excludes final_companies: a suggestion can go stale the same way the
+    expander/rejection-banner results do (generated while a company was
+    still active, then the company was moved to a final outcome elsewhere
+    before the suggestion was approved) - without this filter it would be
+    the only remaining place that stale suggestion is still shown and
+    actionable, and _apply_suggestion's own current_status check would
+    just make "Approve" silently fail instead of the suggestion visibly
+    disappearing."""
     suggestions = st.session_state.get(ANALYSIS_KEY, {})
-    pending = [c for c, s in suggestions.items() if s.get("action") == "update_status"]
+    pending = [c for c, s in suggestions.items() if s.get("action") == "update_status" and c not in final_companies]
     if not pending:
         return
 
@@ -1230,15 +1244,15 @@ def render() -> None:
         companies_with_mail = sum(1 for c in scan_companies if isinstance(results.get(c), list) and results.get(c))
         st.subheader(f"Application updates ({companies_with_mail})")
         if hidden_count:
-            plural = "" if hidden_count == 1 else "s"
-            st.caption(f"{hidden_count} completed application{plural} hidden - nothing left for mail to update.")
+            plural = "y" if hidden_count == 1 else "ies"
+            st.caption(f"{hidden_count} completed compan{plural} hidden - nothing left for mail to update.")
 
         if analyzable_companies and st.button(
             f"Analyze all applications ({provider['label']})", key="analyze_all_mail_btn"
         ):
             _analyze_all_companies(analyzable_companies, results, provider)
 
-        _render_pending_suggestions()
+        _render_pending_suggestions(final_companies)
 
         for company in scan_companies:
             company_result = results.get(company)
