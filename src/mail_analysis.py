@@ -8,7 +8,7 @@ from src import ollama_client, storage
 # closer to "simple structured copying" than to fit_analysis's open-ended
 # judgment call. In practice this is exactly the kind of judgment call the
 # 4b model gets wrong in ways that matter - e.g. the STATUS_DEFINITIONS
-# wording above exists because it previously misread a "screening
+# wording below exists because it previously misread a "screening
 # interview" email as the later Interview stage - so this now uses the
 # stronger default model, accepting that "Analyze all" takes longer looping
 # over every company serially.

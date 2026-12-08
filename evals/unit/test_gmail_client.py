@@ -1031,7 +1031,27 @@ def test_get_message_full_text_concatenates_multipart_body():
     }
     service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
 
-    assert gmail_client.get_message_full_text("1", service=service) == "Plain part.\n<p>HTML part.</p>"
+    assert gmail_client.get_message_full_text("1", service=service) == "Plain part. HTML part."
+
+
+def test_get_message_full_text_strips_html_tags_and_caps_length():
+    # This feeds an LLM classification prompt, not get_message_link's
+    # href-parsing - unlike _extract_body_text's raw output, markup here is
+    # noise that would just confuse the model or blow out its context, and
+    # an unbounded ATS template could otherwise push the prompt past a
+    # model's context window.
+    long_tail = "x" * 5000
+    payload = {
+        "mimeType": "text/html",
+        "body": {"data": _b64(f"<div style='color:red'><p>Acme Corp</p></div>{long_tail}")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    result = gmail_client.get_message_full_text("1", service=service)
+
+    assert "<" not in result
+    assert result.startswith("Acme Corp")
+    assert len(result) == gmail_client._FULL_TEXT_CHAR_LIMIT
 
 
 def test_get_message_full_text_wraps_api_errors():

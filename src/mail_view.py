@@ -409,14 +409,18 @@ def _scan_unlisted_applications(provider: dict, window_days: int) -> None:
                 # the LLMError branch above was already fixed for. Retry once
                 # against the message's actual full body before giving up -
                 # same fallback _recheck_rejection_against_full_body already
-                # uses for the mirror-image rejection-keyword case. Best-
-                # effort: a fetch failure here just leaves the message as
-                # still company-less, no worse off than before this retry
-                # existed.
+                # uses for the mirror-image rejection-keyword case. A fetch
+                # failure here (expired auth, Gmail quota, a network error)
+                # must not look identical to "no company past the snippet
+                # either" - the same silent-miscount shape the LLMError
+                # branch above exists to avoid - so it's recorded into
+                # errors/UNLISTED_ERRORS_KEY the same way, rather than
+                # swallowed into an empty body_text with no trace.
                 try:
                     body_text = gmail_client.get_message_full_text(msg["id"], service=service)
-                except gmail_client.GmailError:
+                except gmail_client.GmailError as exc:
                     body_text = ""
+                    errors.append(f"{msg['subject']}: {exc}")
                 if body_text:
                     try:
                         fields = job_extract.extract_fields(
@@ -1109,11 +1113,31 @@ def render() -> None:
     applied = storage.load_applied()
     companies = sorted({(r.get("company") or "").strip() for r in applied if (r.get("company") or "").strip()})
 
+    # A company every one of whose applications is already at a final
+    # outcome (Offer/Rejected/Withdrawn) has nowhere left for mail to move
+    # anything to, so it's excluded from Gmail scanning entirely (not just
+    # hidden after the fact) - that's the expensive part, and the app's own
+    # scan-window help text already warns about Gmail's per-minute search
+    # quota. Checked across *every* record for the company, not just
+    # "exactly one" - a company can have two applications (different
+    # roles), and it's only truly done once all of them are - a single
+    # still-active role must keep the whole company scanned and analyzable
+    # even if another role there was already rejected.
+    company_statuses: dict[str, list[str]] = {}
+    for r in applied:
+        c = (r.get("company") or "").strip()
+        if c:
+            company_statuses.setdefault(c, []).append(r.get("status") or "Applied")
+    final_companies = {
+        c for c, statuses in company_statuses.items() if all(s in storage.OUTCOME_STATUSES for s in statuses)
+    }
+    scan_companies = [c for c in companies if c not in final_companies]
+
     # Auto-scan once per session as soon as Gmail is connected, so results
     # (and any rejection/opportunity/untracked-application alerts) show up
     # without a manual click.
     if companies and SCAN_RESULTS_KEY not in st.session_state:
-        _scan_applications(companies, window_days)
+        _scan_applications(scan_companies, window_days)
     if OPPORTUNITIES_KEY not in st.session_state:
         _scan_opportunities(window_days)
     if UNLISTED_KEY not in st.session_state:
@@ -1122,7 +1146,7 @@ def render() -> None:
     col1, col2, col3 = st.columns(3)
     with col1:
         if companies and st.button("Rescan applications", key="scan_gmail_btn"):
-            _scan_applications(companies, window_days)
+            _scan_applications(scan_companies, window_days)
     with col2:
         if st.button("Rescan job alerts", key="scan_opportunities_btn"):
             _scan_opportunities(window_days)
@@ -1139,10 +1163,16 @@ def render() -> None:
     results = st.session_state.get(SCAN_RESULTS_KEY)
     opportunities = st.session_state.get(OPPORTUNITIES_KEY)
 
+    # Excludes final_companies: a company already fully at a final outcome
+    # (most commonly Rejected, which is exactly what Gmail's rejection
+    # keywords match) is hidden from "Application updates" below, so a
+    # rejection email still sitting in its stale scan result would
+    # otherwise point this banner at a row that no longer renders, and keep
+    # it showing forever for an application that's already settled.
     rejection_count = sum(
         1
-        for company_result in (results or {}).values()
-        if isinstance(company_result, list)
+        for company, company_result in (results or {}).items()
+        if company not in final_companies and isinstance(company_result, list)
         for msg in company_result
         if msg["looks_like_rejection"]
     )
@@ -1177,25 +1207,12 @@ def render() -> None:
 
     if not companies:
         st.info("No applied positions yet - add some on the Applied Positions page.")
-    elif results:
-        # A company every one of whose applications is already at a final
-        # outcome (Offer/Rejected/Withdrawn) has nowhere left for mail to
-        # move anything to - this section hides it entirely (see
-        # visible_companies below), and "Analyze all" excludes it too, so
-        # neither spends a model call re-checking mail for a status change
-        # that can't happen. Checked across *every* record for the company,
-        # not just "exactly one" - a company can have two applications
-        # (different roles), and it's only truly done once all of them are -
-        # a single still-active role must keep the whole company visible and
-        # analyzable even if another role there was already rejected.
-        company_statuses: dict[str, list[str]] = {}
-        for r in applied:
-            c = (r.get("company") or "").strip()
-            if c:
-                company_statuses.setdefault(c, []).append(r.get("status") or "Applied")
-        final_companies = {
-            c for c, statuses in company_statuses.items() if all(s in storage.OUTCOME_STATUSES for s in statuses)
-        }
+    elif results is not None:
+        # results is a dict (possibly empty, if every company was excluded
+        # from scanning above as a final_companies member) once a scan has
+        # actually run; checking "is not None" rather than truthiness keeps
+        # this branch - and the "N completed application(s) hidden" caption
+        # below - showing even when every tracked company is done.
 
         # A completed company (every application at a final outcome) has
         # nothing left to report here - hidden from this section entirely,
@@ -1207,11 +1224,10 @@ def render() -> None:
         # editable Status column covering every status, including a
         # reconsideration moving a company back off Rejected/Offer/
         # Withdrawn, so that control isn't lost, just relocated.
-        visible_companies = [c for c in companies if c not in final_companies]
-        hidden_count = len(companies) - len(visible_companies)
+        hidden_count = len(companies) - len(scan_companies)
 
-        analyzable_companies = [c for c in visible_companies if isinstance(results.get(c), list) and results.get(c)]
-        companies_with_mail = sum(1 for c in visible_companies if isinstance(results.get(c), list) and results.get(c))
+        analyzable_companies = [c for c in scan_companies if isinstance(results.get(c), list) and results.get(c)]
+        companies_with_mail = sum(1 for c in scan_companies if isinstance(results.get(c), list) and results.get(c))
         st.subheader(f"Application updates ({companies_with_mail})")
         if hidden_count:
             plural = "" if hidden_count == 1 else "s"
@@ -1224,7 +1240,7 @@ def render() -> None:
 
         _render_pending_suggestions()
 
-        for company in visible_companies:
+        for company in scan_companies:
             company_result = results.get(company)
             with st.expander(company):
                 if isinstance(company_result, Exception):

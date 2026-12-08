@@ -1755,12 +1755,53 @@ def test_completed_company_row_is_hidden_from_application_updates(monkeypatch):
     assert not any(s.key == "manual_status_Globex" for s in at.selectbox)
 
 
-def test_analyze_all_button_hidden_when_every_company_is_at_a_final_outcome(monkeypatch):
+def test_final_companies_are_excluded_from_gmail_scanning(monkeypatch):
+    # A company every one of whose applications is final has nothing left
+    # for mail to update, so it's excluded from the Gmail scan itself (the
+    # expensive, quota-limited part), not just hidden from the rendered
+    # row afterward - Globex (fully Rejected) must never be queried, while
+    # Acme (still Applied) must be.
     _connect()
     from src import mail_view
 
     monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
-    storage.save_applied([{"company": "Globex", "title": "Frontend", "status": "Rejected"}])
+    storage.save_applied(
+        [
+            {"company": "Globex", "title": "Frontend", "status": "Rejected"},
+            {"company": "Acme", "title": "Backend", "status": "Applied"},
+        ]
+    )
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+
+    queried_companies = []
+
+    def fake_search(query, service=None, max_results=5):
+        queried_companies.append(query)
+        return []
+
+    monkeypatch.setattr(gmail_client, "search_messages", fake_search)
+
+    at = AppTest.from_function(_render_mail).run()
+
+    assert not at.exception
+    assert not any(q.startswith('subject:"Globex"') for q in queried_companies)
+    assert any(q.startswith('subject:"Acme"') for q in queried_companies)
+
+
+def test_rejection_banner_excludes_a_stale_result_for_a_now_completed_company(monkeypatch):
+    # The rejection banner reads cached scan results, which can go stale:
+    # a company scanned while still active (its rejection email cached)
+    # can become fully final afterward (e.g. the user edits its status on
+    # the Applications page) without a rescan clearing that cached result.
+    # Once Globex is final, its cached rejection must not keep the banner
+    # showing - that row no longer renders, so the banner would be
+    # pointing at nothing, forever, for an application that's done.
+    _connect()
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    storage.save_applied([{"company": "Globex", "title": "Frontend", "status": "Applied"}])
     monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
     monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
     monkeypatch.setattr(
@@ -1769,11 +1810,13 @@ def test_analyze_all_button_hidden_when_every_company_is_at_a_final_outcome(monk
         lambda query, service=None, max_results=5: (
             [
                 {
+                    "id": "1",
+                    "thread_id": "t1",
                     "subject": "Update",
-                    "sender": "hr@example.com",
+                    "sender": "hr@globex.com",
                     "date": "Mon, 1 Jan 2026",
-                    "snippet": "Some update.",
-                    "looks_like_rejection": False,
+                    "snippet": "Unfortunately, we will not be moving forward.",
+                    "looks_like_rejection": True,
                 }
             ]
             if query.startswith('subject:"Globex"')
@@ -1782,9 +1825,46 @@ def test_analyze_all_button_hidden_when_every_company_is_at_a_final_outcome(monk
     )
 
     at = AppTest.from_function(_render_mail).run()
+    assert any("look like a rejection" in w.value for w in at.warning)
+
+    # Globex becomes fully final after the scan already cached its
+    # rejection email - no rescan happens on rerun (SCAN_RESULTS_KEY is
+    # already set), so the stale cached result is what the banner must
+    # now exclude.
+    storage.save_applied([{"company": "Globex", "title": "Frontend", "status": "Rejected"}])
+    at = at.run()
+
+    assert not at.exception
+    assert not any("look like a rejection" in w.value for w in at.warning)
+
+
+def test_analyze_all_button_hidden_when_every_company_is_at_a_final_outcome(monkeypatch):
+    # Also a regression guard for scan_companies ending up empty (every
+    # tracked company is final, so none get scanned): the "Application
+    # updates" subheader and the hidden-count caption must still render -
+    # the section is gated on "a scan ran" (results is not None), not on
+    # "the scan found anything to show".
+    _connect()
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_authorize_button", _fake_authorize_button(None))
+    storage.save_applied([{"company": "Globex", "title": "Frontend", "status": "Rejected"}])
+    monkeypatch.setattr(gmail_client, "get_service", lambda: "fake-service")
+    monkeypatch.setattr(gmail_client, "get_connected_email", lambda service=None: "me@gmail.com")
+    queried_companies = []
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (queried_companies.append(query), [])[1],
+    )
+
+    at = AppTest.from_function(_render_mail).run()
 
     assert not at.exception
     assert not any(b.key == "analyze_all_mail_btn" for b in at.button)
+    assert not any(q.startswith('subject:"Globex"') for q in queried_companies)
+    assert any("Application updates (0)" in s.value for s in at.subheader)
+    assert any("1 completed application hidden" in c.value for c in at.caption)
 
 
 def _connect_with_two_opportunities(monkeypatch) -> None:
@@ -2241,10 +2321,12 @@ def test_find_untracked_applications_retries_full_body_when_snippet_has_no_compa
 
 
 def test_find_untracked_applications_full_body_retry_failure_leaves_message_unfound(monkeypatch):
-    # The full-body retry is best-effort - a fetch failure (quota, network)
-    # must not crash the scan or raise a spurious classification error; it
-    # just leaves the message as still company-less, same as before the
-    # retry existed.
+    # A full-body fetch failure (quota, network, expired auth) must not
+    # crash the scan or raise a spurious classification error - the message
+    # stays company-less, same as before the retry existed - but it must
+    # not go silent either: it's recorded via UNLISTED_ERRORS_KEY, the same
+    # way the LLMError branch handles a classification failure, so a real
+    # fetch failure never looks identical to "no company in this email".
     _connect_for_unlisted_scan(monkeypatch)
 
     monkeypatch.setattr(
@@ -2287,6 +2369,7 @@ def test_find_untracked_applications_full_body_retry_failure_leaves_message_unfo
     assert not at.exception
     assert any("Untracked applications (0)" in s.value for s in at.subheader)
     assert not any(b.key == "add_unlisted_app-1" for b in at.button)
+    assert any("boom" in w.value for w in at.warning)
 
 
 def test_skipped_unlisted_application_no_longer_counts_as_pending(monkeypatch):

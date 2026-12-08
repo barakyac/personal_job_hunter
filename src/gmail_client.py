@@ -618,9 +618,12 @@ def _decode_body_part(part: dict) -> str:
 
 def _extract_body_text(payload: dict) -> str:
     """Walk a message's MIME parts and concatenate every text/plain and
-    text/html part's decoded body. Only used by get_message_link() to pull
-    the job-posting URL back out - the text itself is discarded right
-    after, never stored or returned."""
+    text/html part's decoded body, raw HTML markup included -
+    get_message_link needs that raw markup intact to recover href URLs via
+    _best_job_link. What each caller does with the result differs:
+    get_message_link and _recheck_rejection_against_full_body discard it
+    immediately after deriving a URL/bool; get_message_full_text hands it
+    back to its own caller (tags stripped, length capped)."""
     mime_type = payload.get("mimeType", "")
     if mime_type in ("text/plain", "text/html"):
         return _decode_body_part(payload)
@@ -763,24 +766,43 @@ def get_message_link(msg_id: str, service=None, company: str = "", title: str = 
     return _best_job_link(_extract_body_text(msg.get("payload", {})), company, title)
 
 
+_TAG_RE = re.compile(r"<[^>]+>")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+# Plenty for the opening paragraphs an ATS confirmation buries its company
+# name in, while bounding the extra cost of this one-off retry (it runs
+# once per company-less message in a scan of up to 15) and keeping a
+# verbose HTML template from pushing the classification prompt past a
+# model's context window.
+_FULL_TEXT_CHAR_LIMIT = 4000
+
+
 def get_message_full_text(msg_id: str, service=None) -> str:
     """Fetch one message's full body text, for a caller that needs a signal
     which might sit past Gmail's ~200-char snippet preview - e.g. an ATS
     application-confirmation template that opens with a paragraph of
     boilerplate before naming the company, the same cutoff problem
     _recheck_rejection_against_full_body exists to fix for rejection
-    keywords. The decoded text is returned for one-off use and is never
-    stored or surfaced, same guarantee get_message_link and that function
-    make for the body text they read. Raises GmailError if the fetch
-    itself fails - unlike those two (which swallow the failure and report
-    it back a different way, since they always have a snippet-based result
-    to fall back to), this leaves the fallback behavior to the caller."""
+    keywords. Unlike get_message_link and _recheck_rejection_against_full_body
+    - which only ever hand their caller a derived value (a URL, a bool) and
+    never let the raw body text itself leave the function - this returns the
+    decoded text directly, so keeping it out of storage/display is on the
+    caller, not something this function enforces. HTML tags are stripped and
+    the result capped to _FULL_TEXT_CHAR_LIMIT chars: the one current caller
+    feeds this into an LLM classification prompt, not into get_message_link's
+    raw-markup link extraction, so there's no need to keep the tags. Raises
+    GmailError if the fetch itself fails, the same as get_message_link -
+    unlike _recheck_rejection_against_full_body, which always has a
+    snippet-based result to fall back to and so swallows the failure and
+    reports it back a different way; this one leaves the fallback behavior
+    to the caller."""
     service = service or get_service()
     try:
         msg = service.users().messages().get(userId="me", id=msg_id, format="full").execute()
     except Exception as exc:
         raise GmailError(f"Could not read message {msg_id}: {exc}") from exc
-    return _extract_body_text(msg.get("payload", {}))
+    text = _WHITESPACE_RE.sub(" ", _TAG_RE.sub(" ", _extract_body_text(msg.get("payload", {})))).strip()
+    return text[:_FULL_TEXT_CHAR_LIMIT]
 
 
 def _recheck_rejection_against_full_body(msg_id: str, subject: str, service) -> tuple[bool | None, str | None]:
