@@ -4,9 +4,10 @@ from email.utils import parsedate_to_datetime
 from src import ollama_client, storage
 
 # Uses the stronger default model, not job_extract's fast tier: classifying
-# mail against the STATUS_DEFINITIONS below is a judgment call (see that
-# comment), not job_extract's "simple structured copying" - accepting that
-# "Analyze all" takes longer looping over every company serially.
+# mail against the STATUS_DEFINITIONS below is a judgment call (see
+# STATUS_DEFINITIONS' own comment below), not job_extract's "simple
+# structured copying" - accepting that "Analyze all" takes longer looping
+# over every company serially.
 DEFAULT_MODEL = ollama_client.DEFAULT_MODEL
 
 SYSTEM_PROMPT = (

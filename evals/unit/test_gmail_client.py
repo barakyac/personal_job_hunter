@@ -1073,6 +1073,24 @@ def test_get_message_full_text_drops_style_block_before_truncating():
     assert "Acme Corp" in result
 
 
+def test_get_message_full_text_drops_script_block_before_truncating():
+    # Same risk as the <style> case above, same regex alternation
+    # (_STYLE_SCRIPT_HEAD_RE) - inline JS in an HTML-only ATS template can
+    # just as easily run past _FULL_TEXT_CHAR_LIMIT and push the
+    # company-naming paragraph out of the window.
+    script_block = f"<script>{'var x=1;' * 400}</script>"
+    payload = {
+        "mimeType": "text/html",
+        "body": {"data": _b64(f"<head>{script_block}</head><body><p>Thanks for applying to Acme Corp!</p></body>")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    result = gmail_client.get_message_full_text("1", service=service)
+
+    assert "var x=1" not in result
+    assert "Acme Corp" in result
+
+
 def test_get_message_full_text_unescapes_html_entities():
     payload = {
         "mimeType": "text/html",

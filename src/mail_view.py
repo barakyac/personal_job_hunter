@@ -420,14 +420,14 @@ def _scan_unlisted_applications(provider: dict, window_days: int) -> None:
                     body_text = gmail_client.get_message_full_text(msg["id"], service=service)
                 except gmail_client.GmailError as exc:
                     body_text = ""
-                    errors.append(f"{msg['subject']}: {exc}")
+                    errors.append(f"{msg['subject']} (full-body retry): {exc}")
                 if body_text:
                     try:
                         fields = job_extract.extract_fields(
                             f"{msg['subject']}\n{body_text}", model=provider["fast_model"], provider=provider["module"]
                         )
                     except llm_errors.LLMError as exc:
-                        errors.append(f"{msg['subject']}: {exc}")
+                        errors.append(f"{msg['subject']} (full-body retry): {exc}")
                         progress.progress((n + 1) / len(messages))
                         continue
             if fields.get("company") and not _application_already_tracked(fields["company"], fields.get("title", "")):
@@ -1244,12 +1244,14 @@ def render() -> None:
             company_result = results.get(company)
             with st.expander(company):
                 if company not in results:
-                    # Not a real scan result - this company was excluded as
-                    # final_companies the last time a scan ran and has since
-                    # been reconsidered back to an active status, so Gmail
-                    # has never actually been queried for it. Must not show
-                    # the same "No matching emails found." caption a real
-                    # empty scan gets, which would read as a false negative.
+                    # Not a real scan result - Gmail has never actually been
+                    # queried for this company, either because it was
+                    # excluded as a final_companies member the last time a
+                    # scan ran and has since been reconsidered back to an
+                    # active status, or because it's newly tracked since
+                    # that scan. Must not show the same "No matching emails
+                    # found." caption a real empty scan gets, which would
+                    # read as a false negative.
                     st.caption("Not scanned yet - click Rescan applications above.")
                 elif isinstance(company_result, Exception):
                     st.error(str(company_result))
