@@ -420,14 +420,14 @@ def _scan_unlisted_applications(provider: dict, window_days: int) -> None:
                     body_text = gmail_client.get_message_full_text(msg["id"], service=service)
                 except gmail_client.GmailError as exc:
                     body_text = ""
-                    errors.append(f"{msg['subject']} (full-body retry): {exc}")
+                    errors.append(f"{msg['subject']} (full-body fetch failed): {exc}")
                 if body_text:
                     try:
                         fields = job_extract.extract_fields(
                             f"{msg['subject']}\n{body_text}", model=provider["fast_model"], provider=provider["module"]
                         )
                     except llm_errors.LLMError as exc:
-                        errors.append(f"{msg['subject']} (full-body retry): {exc}")
+                        errors.append(f"{msg['subject']} (full-body reclassification failed): {exc}")
                         progress.progress((n + 1) / len(messages))
                         continue
             if fields.get("company") and not _application_already_tracked(fields["company"], fields.get("title", "")):

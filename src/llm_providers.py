@@ -28,8 +28,10 @@ def env_path() -> Path:
 #
 # "model"/"label" is this provider's quality tier, used for fit scoring
 # (src/fit_analysis.py) and mail-thread classification (src/mail_analysis.py)
-# - both are judgment calls that benefit from the stronger model (see each
-# module's own DEFAULT_MODEL comment). "fast_model"/"fast_label" is the fast
+# - both are judgment calls that benefit from the stronger model. mail_analysis
+# explains why in its own DEFAULT_MODEL comment; fit scoring has used the
+# stronger tier from the start, with no comparable fast-tier history to
+# explain away. "fast_model"/"fast_label" is the fast
 # tier, used only for job-field extraction (src/job_extract.py) - genuinely "simple
 # structured copying" (see that module's own DEFAULT_MODEL comment) that's
 # looped over many items at once ("Save all", "Rescan untracked

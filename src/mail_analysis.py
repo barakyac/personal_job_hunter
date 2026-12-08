@@ -105,8 +105,11 @@ def analyze_company_mail(
     "N email(s) look like a rejection" banner - not via the model. Missing
     a rejection is the single worst failure mode here (the user keeps
     thinking they're still in process), and with "think" disabled for
-    speed the 4b model was demonstrably unreliable on exactly this case:
-    across repeated runs it sometimes wrote a "reason" that correctly
+    speed the 4b model (this module's fast tier at the time, before
+    DEFAULT_MODEL moved to the stronger tier - the keyword shortcut was
+    never re-tested against 9b because it's instant and free regardless of
+    which tier is configured) was demonstrably unreliable on exactly this
+    case: across repeated runs it sometimes wrote a "reason" that correctly
     paraphrased an obvious rejection email while still reporting no status
     signal at all. Re-enabling "think" fixed that but made a single call
     take anywhere from ~50s to 120s+ - unworkable for "Analyze all" looping

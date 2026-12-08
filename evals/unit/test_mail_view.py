@@ -2004,7 +2004,7 @@ def test_find_untracked_applications_full_body_retry_classification_failure_is_r
     assert not at.exception
     assert any("Untracked applications (0)" in s.value for s in at.subheader)
     assert not any(b.key == "add_unlisted_app-1" for b in at.button)
-    assert any("model unavailable" in w.value for w in at.warning)
+    assert any("full-body reclassification failed" in w.value and "model unavailable" in w.value for w in at.warning)
 
 
 def _connect_with_two_opportunities(monkeypatch) -> None:
@@ -2509,7 +2509,7 @@ def test_find_untracked_applications_full_body_retry_failure_leaves_message_unfo
     assert not at.exception
     assert any("Untracked applications (0)" in s.value for s in at.subheader)
     assert not any(b.key == "add_unlisted_app-1" for b in at.button)
-    assert any("boom" in w.value for w in at.warning)
+    assert any("full-body fetch failed" in w.value and "boom" in w.value for w in at.warning)
 
 
 def test_find_untracked_applications_full_body_retry_finds_no_company_is_not_an_error(monkeypatch):
