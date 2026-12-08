@@ -524,8 +524,13 @@ def _render_manual_status_control(company: str) -> None:
         )
     with button_col:
         if st.button("Update", key=f"manual_status_btn_{company}", disabled=new_status == current_status):
-            _apply_suggestion(company, new_status, current_status)
-            st.success(f"{company} moved to {new_status}.")
+            if _apply_suggestion(company, new_status, current_status):
+                st.success(f"{company} moved to {new_status}.")
+            else:
+                st.warning(
+                    f"Couldn't update {company} - its application record changed since this page "
+                    "loaded. Reload and try again."
+                )
             st.rerun()
 
 
@@ -1225,7 +1230,7 @@ def render() -> None:
         # results is a dict (possibly empty, if every company was excluded
         # from scanning above as a final_companies member) once a scan has
         # actually run; checking "is not None" rather than truthiness keeps
-        # this branch - and the "N completed application(s) hidden" caption
+        # this branch - and the "N completed compan(y/ies) hidden" caption
         # below - showing even when every tracked company is done.
 
         # A completed company (every application at a final outcome) has

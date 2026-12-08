@@ -2378,6 +2378,32 @@ def test_manual_status_control_sets_rejected_from_stage(monkeypatch):
     assert applied[0]["rejected_from_stage"] == "Applied"
 
 
+def test_manual_status_control_does_not_claim_success_when_apply_suggestion_refuses(monkeypatch):
+    # _apply_suggestion can return False if the record's status no longer
+    # matches what was read when the page loaded (see
+    # test_apply_suggestion_refuses_when_status_changed_since_analysis) -
+    # this call site must not show a false "moved to X" success in that
+    # case, the same way _approve_candidate already doesn't for the
+    # analogous AI-suggestion path (see
+    # test_approving_when_record_vanished_since_analyze_shows_warning_and_writes_nothing
+    # - its st.rerun() means the warning itself isn't observable in the
+    # final AppTest snapshot either, so this asserts on the same signals
+    # that test does: no exception, no write).
+    _connect_with_acme_email(monkeypatch)
+    from src import mail_view
+
+    monkeypatch.setattr(mail_view, "_apply_suggestion", lambda company, new_status, current_status: False)
+
+    at = AppTest.from_function(_render_mail).run()
+    at.expander[0].expanded = True
+    at = at.selectbox(key="manual_status_Acme").set_value("Interview").run()
+    at = at.button(key="manual_status_btn_Acme").click().run()
+
+    assert not at.exception
+    assert not any("moved to" in s.value for s in at.success)
+    assert storage.load_applied()[0]["status"] == "Applied"
+
+
 def test_manual_status_control_hidden_when_company_is_ambiguous(monkeypatch):
     _connect()
     from src import mail_view
