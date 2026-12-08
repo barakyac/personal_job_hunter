@@ -399,6 +399,37 @@ def _scan_unlisted_applications(provider: dict, window_days: int) -> None:
                 errors.append(f"{msg['subject']}: {exc}")
                 progress.progress((n + 1) / len(messages))
                 continue
+            if not fields.get("company"):
+                # Gmail's snippet is only a ~200-char preview - a verbose ATS
+                # confirmation template (observed live: "We Got It: Thanks
+                # for applying for Senior Software Engineer", which names the
+                # company only in a body paragraph past that cutoff) reads as
+                # company-less from the snippet alone and would otherwise
+                # vanish here with no trace, the same silent-miscount shape
+                # the LLMError branch above was already fixed for. Retry once
+                # against the message's actual full body before giving up -
+                # same fallback _recheck_rejection_against_full_body already
+                # uses for the mirror-image rejection-keyword case. A fetch
+                # failure here (expired auth, Gmail quota, a network error)
+                # must not look identical to "no company past the snippet
+                # either" - the same silent-miscount shape the LLMError
+                # branch above exists to avoid - so it's recorded into
+                # errors/UNLISTED_ERRORS_KEY the same way, rather than
+                # swallowed into an empty body_text with no trace.
+                try:
+                    body_text = gmail_client.get_message_full_text(msg["id"], service=service)
+                except gmail_client.GmailError as exc:
+                    body_text = ""
+                    errors.append(f"{msg['subject']} (full-body fetch failed): {exc}")
+                if body_text:
+                    try:
+                        fields = job_extract.extract_fields(
+                            f"{msg['subject']}\n{body_text}", model=provider["fast_model"], provider=provider["module"]
+                        )
+                    except llm_errors.LLMError as exc:
+                        errors.append(f"{msg['subject']} (full-body reclassification failed): {exc}")
+                        progress.progress((n + 1) / len(messages))
+                        continue
             if fields.get("company") and not _application_already_tracked(fields["company"], fields.get("title", "")):
                 is_referral = gmail_client.looks_like_referral(f"{msg['subject']}\n{msg['snippet']}")
                 classified.append({"msg": msg, "fields": fields, "is_referral": is_referral})
@@ -428,14 +459,14 @@ def _analyze_company(company: str, messages: list[dict], provider: dict) -> None
 
     current_status = applied[index].get("status") or "Applied"
     applied_on = applied[index].get("date_applied") or ""
-    with st.spinner(f"Asking {provider['fast_label']} about {company}..."):
+    with st.spinner(f"Asking {provider['label']} about {company}..."):
         try:
             suggestion = mail_analysis.analyze_company_mail(
                 company,
                 current_status,
                 messages,
                 applied_on=applied_on,
-                model=provider["fast_model"],
+                model=provider["model"],
                 provider=provider["module"],
             )
         except llm_errors.LLMError as exc:
@@ -446,12 +477,17 @@ def _analyze_company(company: str, messages: list[dict], provider: dict) -> None
 
 def _apply_suggestion(company: str, new_status: str, current_status: str) -> bool:
     """Write the approved status change. Returns False (and leaves storage
-    untouched) if the underlying record can no longer be matched - e.g. it
-    was edited or removed elsewhere between analyzing and approving."""
+    untouched) if the underlying record can no longer be matched, or if its
+    status no longer matches current_status - either way it was edited or
+    removed elsewhere between analyzing and approving, most dangerously a
+    move to a final outcome (Offer/Rejected/Withdrawn) that a stale
+    suggestion generated before that move would otherwise silently reverse."""
     applied = storage.load_applied()
     index = storage.find_record_index(applied, company)
     st.session_state.get(ANALYSIS_KEY, {}).pop(company, None)
     if index is None:
+        return False
+    if (applied[index].get("status") or "Applied") != current_status:
         return False
     if new_status == "Rejected":
         applied[index]["rejected_from_stage"] = current_status
@@ -488,8 +524,13 @@ def _render_manual_status_control(company: str) -> None:
         )
     with button_col:
         if st.button("Update", key=f"manual_status_btn_{company}", disabled=new_status == current_status):
-            _apply_suggestion(company, new_status, current_status)
-            st.success(f"{company} moved to {new_status}.")
+            if _apply_suggestion(company, new_status, current_status):
+                st.success(f"{company} moved to {new_status}.")
+            else:
+                st.warning(
+                    f"Couldn't update {company} - its application record changed since this page "
+                    "loaded. Reload and try again."
+                )
             st.rerun()
 
 
@@ -511,14 +552,23 @@ def _analyze_all_companies(companies: list[str], results: dict, provider: dict) 
     status_box.empty()
 
 
-def _render_pending_suggestions() -> None:
+def _render_pending_suggestions(final_companies: set[str]) -> None:
     """Compact, top-of-page review list of every pending "update status"
     suggestion - a short approve-or-dismiss pass over every company at
     once, instead of opening each one's expander individually. Uses its
     own widget-key suffix so it can coexist with the same suggestion also
-    being shown (and actionable) inside that company's expander below."""
+    being shown (and actionable) inside that company's expander below.
+
+    Excludes final_companies: a suggestion can go stale the same way the
+    expander/rejection-banner results do (generated while a company was
+    still active, then the company was moved to a final outcome elsewhere
+    before the suggestion was approved) - without this filter it would be
+    the only remaining place that stale suggestion is still shown and
+    actionable, and _apply_suggestion's own current_status check would
+    just make "Approve" silently fail instead of the suggestion visibly
+    disappearing."""
     suggestions = st.session_state.get(ANALYSIS_KEY, {})
-    pending = [c for c, s in suggestions.items() if s.get("action") == "update_status"]
+    pending = [c for c, s in suggestions.items() if s.get("action") == "update_status" and c not in final_companies]
     if not pending:
         return
 
@@ -1082,11 +1132,31 @@ def render() -> None:
     applied = storage.load_applied()
     companies = sorted({(r.get("company") or "").strip() for r in applied if (r.get("company") or "").strip()})
 
+    # A company every one of whose applications is already at a final
+    # outcome (Offer/Rejected/Withdrawn) has nowhere left for mail to move
+    # anything to, so it's excluded from Gmail scanning entirely (not just
+    # hidden after the fact) - that's the expensive part, and the app's own
+    # scan-window help text already warns about Gmail's per-minute search
+    # quota. Checked across *every* record for the company, not just
+    # "exactly one" - a company can have two applications (different
+    # roles), and it's only truly done once all of them are - a single
+    # still-active role must keep the whole company scanned and analyzable
+    # even if another role there was already rejected.
+    company_statuses: dict[str, list[str]] = {}
+    for r in applied:
+        c = (r.get("company") or "").strip()
+        if c:
+            company_statuses.setdefault(c, []).append(r.get("status") or "Applied")
+    final_companies = {
+        c for c, statuses in company_statuses.items() if all(s in storage.OUTCOME_STATUSES for s in statuses)
+    }
+    scan_companies = [c for c in companies if c not in final_companies]
+
     # Auto-scan once per session as soon as Gmail is connected, so results
     # (and any rejection/opportunity/untracked-application alerts) show up
     # without a manual click.
     if companies and SCAN_RESULTS_KEY not in st.session_state:
-        _scan_applications(companies, window_days)
+        _scan_applications(scan_companies, window_days)
     if OPPORTUNITIES_KEY not in st.session_state:
         _scan_opportunities(window_days)
     if UNLISTED_KEY not in st.session_state:
@@ -1095,7 +1165,7 @@ def render() -> None:
     col1, col2, col3 = st.columns(3)
     with col1:
         if companies and st.button("Rescan applications", key="scan_gmail_btn"):
-            _scan_applications(companies, window_days)
+            _scan_applications(scan_companies, window_days)
     with col2:
         if st.button("Rescan job alerts", key="scan_opportunities_btn"):
             _scan_opportunities(window_days)
@@ -1112,10 +1182,16 @@ def render() -> None:
     results = st.session_state.get(SCAN_RESULTS_KEY)
     opportunities = st.session_state.get(OPPORTUNITIES_KEY)
 
+    # Excludes final_companies: a company already fully at a final outcome
+    # (most commonly Rejected, which is exactly what Gmail's rejection
+    # keywords match) is hidden from "Application updates" below, so a
+    # rejection email still sitting in its stale scan result would
+    # otherwise point this banner at a row that no longer renders, and keep
+    # it showing forever for an application that's already settled.
     rejection_count = sum(
         1
-        for company_result in (results or {}).values()
-        if isinstance(company_result, list)
+        for company, company_result in (results or {}).items()
+        if company not in final_companies and isinstance(company_result, list)
         for msg in company_result
         if msg["looks_like_rejection"]
     )
@@ -1150,43 +1226,53 @@ def render() -> None:
 
     if not companies:
         st.info("No applied positions yet - add some on the Applied Positions page.")
-    elif results:
-        # A company already at a final outcome (Offer/Rejected/Withdrawn)
-        # has nowhere left to move to, so "Analyze all" skips it rather
-        # than spend a model call re-checking mail for a status change
-        # that can't happen. Only applies when the company resolves to a
-        # single record - an ambiguous one (multiple records, see
-        # _analyze_company) is left in, since its outcome isn't settled
-        # either way. The per-company "Analyze" button is
-        # unaffected, for a manual recheck.
-        company_statuses: dict[str, list[str]] = {}
-        for r in applied:
-            c = (r.get("company") or "").strip()
-            if c:
-                company_statuses.setdefault(c, []).append(r.get("status") or "Applied")
-        final_companies = {
-            c
-            for c, statuses in company_statuses.items()
-            if len(statuses) == 1 and statuses[0] in storage.OUTCOME_STATUSES
-        }
+    elif results is not None:
+        # results is a dict (possibly empty, if every company was excluded
+        # from scanning above as a final_companies member) once a scan has
+        # actually run; checking "is not None" rather than truthiness keeps
+        # this branch - and the "N completed compan(y/ies) hidden" caption
+        # below - showing even when every tracked company is done.
 
-        analyzable_companies = [
-            c for c in companies if isinstance(results.get(c), list) and results.get(c) and c not in final_companies
-        ]
-        companies_with_mail = sum(1 for c in companies if isinstance(results.get(c), list) and results.get(c))
+        # A completed company (every application at a final outcome) has
+        # nothing left to report here - hidden from this section entirely,
+        # not just skipped by "Analyze all" above, so a long-settled
+        # application doesn't clutter the list with a "No matching emails
+        # found" (or a stale old thread Gmail still matches) row forever.
+        # This also hides _render_manual_status_control for it - the
+        # Applications page's Table view (applied_view.render) still has an
+        # editable Status column covering every status, including a
+        # reconsideration moving a company back off Rejected/Offer/
+        # Withdrawn, so that control isn't lost, just relocated.
+        hidden_count = len(companies) - len(scan_companies)
+
+        analyzable_companies = [c for c in scan_companies if isinstance(results.get(c), list) and results.get(c)]
+        companies_with_mail = sum(1 for c in scan_companies if isinstance(results.get(c), list) and results.get(c))
         st.subheader(f"Application updates ({companies_with_mail})")
+        if hidden_count:
+            plural = "y" if hidden_count == 1 else "ies"
+            st.caption(f"{hidden_count} completed compan{plural} hidden - nothing left for mail to update.")
 
         if analyzable_companies and st.button(
-            f"Analyze all applications ({provider['fast_label']})", key="analyze_all_mail_btn"
+            f"Analyze all applications ({provider['label']})", key="analyze_all_mail_btn"
         ):
             _analyze_all_companies(analyzable_companies, results, provider)
 
-        _render_pending_suggestions()
+        _render_pending_suggestions(final_companies)
 
-        for company in companies:
+        for company in scan_companies:
             company_result = results.get(company)
             with st.expander(company):
-                if isinstance(company_result, Exception):
+                if company not in results:
+                    # Not a real scan result - Gmail has never actually been
+                    # queried for this company, either because it was
+                    # excluded as a final_companies member the last time a
+                    # scan ran and has since been reconsidered back to an
+                    # active status, or because it's newly tracked since
+                    # that scan. Must not show the same "No matching emails
+                    # found." caption a real empty scan gets, which would
+                    # read as a false negative.
+                    st.caption("Not scanned yet - click Rescan applications above.")
+                elif isinstance(company_result, Exception):
                     st.error(str(company_result))
                 elif not company_result:
                     st.caption("No matching emails found.")
@@ -1194,7 +1280,7 @@ def render() -> None:
                     for msg in company_result:
                         _render_message(msg)
                     if st.button(
-                        f"Analyze ({provider['fast_label']})",
+                        f"Analyze ({provider['label']})",
                         key=f"analyze_mail_{company}",
                     ):
                         _analyze_company(company, company_result, provider)

@@ -27,13 +27,16 @@ def env_path() -> Path:
 # on every call instead of being captured once at import time.
 #
 # "model"/"label" is this provider's quality tier, used for fit scoring
-# (src/fit_analysis.py), which benefits from the stronger model. "fast_model"/
-# "fast_label" is its fast tier, used for job-field extraction
-# (src/job_extract.py) and mail-thread classification (src/mail_analysis.py) -
-# both "simple structured copying" tasks (see those modules' own DEFAULT_MODEL
-# comments) that are looped over many items at once ("Analyze all", "Save
-# all", ...), where a 3x-faster model matters and the quality difference
-# doesn't. For Ollama these are genuinely two different models
+# (src/fit_analysis.py) and mail-thread classification (src/mail_analysis.py)
+# - both are judgment calls that benefit from the stronger model. mail_analysis
+# explains why in its own DEFAULT_MODEL comment; fit scoring has used the
+# stronger tier from the start, with no comparable fast-tier history to
+# explain away. "fast_model"/"fast_label" is the fast
+# tier, used only for job-field extraction (src/job_extract.py) - genuinely "simple
+# structured copying" (see that module's own DEFAULT_MODEL comment) that's
+# looped over many items at once ("Save all", "Rescan untracked
+# applications", ...), where a 3x-faster model matters and the quality
+# difference doesn't. For Ollama these are genuinely two different models
 # (qwen3.5:9b/4b); Claude/ChatGPT have no such split yet, so their fast tier
 # is just their only model.
 PROVIDERS: dict[str, dict[str, Any]] = {

@@ -131,6 +131,26 @@ def test_looks_like_rejection():
     assert not gmail_client.looks_like_rejection("Thanks for applying! We'll be in touch.")
 
 
+def test_looks_like_rejection_catches_ashby_style_rejection_with_no_other_candidates_wording():
+    # Regression for a real rejection email that none of the existing
+    # keywords caught: "We've decided to move forward with candidates whose
+    # experience more closely matches what we need for this role right
+    # now." - a rejection, but phrased with no "other"/"other candidates"
+    # anywhere, and no other existing keyword either.
+    assert gmail_client.looks_like_rejection(
+        "We reviewed your application carefully. We've decided to move forward with candidates "
+        "whose experience more closely matches what we need for this role right now."
+    )
+
+
+def test_looks_like_rejection_does_not_flag_a_plain_forward_progress_update():
+    # Guard against the new keyword over-matching: genuinely moving a
+    # candidate's own application forward must not read as a rejection.
+    assert not gmail_client.looks_like_rejection(
+        "Great news - we'd like to move you forward to the next round of interviews."
+    )
+
+
 def test_requested_scopes_are_exactly_openid_email_and_gmail_readonly():
     """This app requests exactly these three scopes - no more, no less -
     so the OAuth consent screen only ever lists what's actually needed."""
@@ -717,6 +737,48 @@ def test_search_messages_rechecks_full_body_when_snippet_misses_a_rejection():
     assert messages[0]["snippet"] == metadata_msg["snippet"]  # the full body is never surfaced
 
 
+def test_search_messages_rechecks_full_body_for_an_ashby_style_rejection_with_no_other_candidates_wording():
+    """Regression for another real rejection email, from a different ATS
+    (Ashby) than the Koda.security one above: its snippet cuts off before
+    reaching the rejection sentence, and that sentence itself ("...decided
+    to move forward with candidates whose experience more closely matches
+    what we need for this role right now...") has no "other"/"other
+    candidates" wording either - the keyword gap this regression guards,
+    on top of the full-body-cutoff gap the Koda.security test guards."""
+    metadata_msg = {
+        "id": "1",
+        "threadId": "t1",
+        "snippet": "Hi Jordan, Thank you for your interest in the Backend Developer role and for taking the",
+        "payload": {
+            "headers": [
+                {"name": "Subject", "value": "Your application to Acme"},
+                {"name": "From", "value": "no-reply@ashbyhq.com"},
+                {"name": "Date", "value": "Mon, 30 Nov 2026 13:46:00 +0000"},
+            ]
+        },
+    }
+    full_msg = {
+        "id": "1",
+        "payload": {
+            "mimeType": "text/plain",
+            "body": {
+                "data": _b64(
+                    "We reviewed your application carefully. We've decided to move forward with "
+                    "candidates whose experience more closely matches what we need for this role "
+                    "right now."
+                )
+            },
+        },
+    }
+    get_responses = {("1", "metadata"): metadata_msg, ("1", "full"): full_msg}
+    service = _FakeServiceByFormat({"messages": [{"id": "1"}]}, get_responses)
+
+    messages = gmail_client.search_messages('"Acme"', service=service)
+
+    assert messages[0]["looks_like_rejection"] is True
+    assert messages[0]["snippet"] == metadata_msg["snippet"]  # the full body is never surfaced
+
+
 def test_search_messages_skips_full_body_fetch_when_snippet_already_flags_rejection():
     """The full-body recheck only exists to catch what the snippet misses -
     a message the snippet already flags shouldn't pay for a second API
@@ -945,6 +1007,114 @@ def test_get_message_link_wraps_api_errors():
 
     with pytest.raises(gmail_client.GmailError):
         gmail_client.get_message_link("1", service=_RaisingService())
+
+
+def test_get_message_full_text_returns_decoded_body():
+    payload = {
+        "mimeType": "text/plain",
+        "body": {"data": _b64("Thanks for applying! We're excited you want to join Acme Corp.")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    assert gmail_client.get_message_full_text("1", service=service) == (
+        "Thanks for applying! We're excited you want to join Acme Corp."
+    )
+
+
+def test_get_message_full_text_concatenates_multipart_body():
+    payload = {
+        "mimeType": "multipart/alternative",
+        "parts": [
+            {"mimeType": "text/plain", "body": {"data": _b64("Plain part.")}},
+            {"mimeType": "text/html", "body": {"data": _b64("<p>HTML part.</p>")}},
+        ],
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    assert gmail_client.get_message_full_text("1", service=service) == "Plain part. HTML part."
+
+
+def test_get_message_full_text_strips_html_tags_and_caps_length():
+    # This feeds an LLM classification prompt, not get_message_link's
+    # href-parsing - unlike _extract_body_text's raw output, markup here is
+    # noise that would just confuse the model or blow out its context, and
+    # an unbounded ATS template could otherwise push the prompt past a
+    # model's context window.
+    long_tail = "x" * 5000
+    payload = {
+        "mimeType": "text/html",
+        "body": {"data": _b64(f"<div style='color:red'><p>Acme Corp</p></div>{long_tail}")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    result = gmail_client.get_message_full_text("1", service=service)
+
+    assert "<" not in result
+    assert result.startswith("Acme Corp")
+    assert len(result) == gmail_client._FULL_TEXT_CHAR_LIMIT
+
+
+def test_get_message_full_text_drops_style_block_before_truncating():
+    # A real ATS template's <head><style>...</style></head> can run past
+    # _FULL_TEXT_CHAR_LIMIT on its own - if that CSS weren't dropped before
+    # the length cap, the paragraph naming the company (after the style
+    # block) would be truncated away entirely, reproducing the exact
+    # company-vanishes-silently bug this function exists to fix.
+    style_block = f"<style>{'.foo{color:red;}' * 400}</style>"
+    payload = {
+        "mimeType": "text/html",
+        "body": {"data": _b64(f"<head>{style_block}</head><body><p>Thanks for applying to Acme Corp!</p></body>")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    result = gmail_client.get_message_full_text("1", service=service)
+
+    assert "color:red" not in result
+    assert "Acme Corp" in result
+
+
+def test_get_message_full_text_drops_script_block_before_truncating():
+    # Same risk as the <style> case above, same regex alternation
+    # (_STYLE_SCRIPT_HEAD_RE) - inline JS in an HTML-only ATS template can
+    # just as easily run past _FULL_TEXT_CHAR_LIMIT and push the
+    # company-naming paragraph out of the window.
+    script_block = f"<script>{'var x=1;' * 400}</script>"
+    payload = {
+        "mimeType": "text/html",
+        "body": {"data": _b64(f"<head>{script_block}</head><body><p>Thanks for applying to Acme Corp!</p></body>")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    result = gmail_client.get_message_full_text("1", service=service)
+
+    assert "var x=1" not in result
+    assert "Acme Corp" in result
+
+
+def test_get_message_full_text_unescapes_html_entities():
+    payload = {
+        "mimeType": "text/html",
+        "body": {"data": _b64("<p>Thanks for applying to AT&amp;T!</p>")},
+    }
+    service = _FakeService({}, {"1": {"id": "1", "payload": payload}})
+
+    assert gmail_client.get_message_full_text("1", service=service) == "Thanks for applying to AT&T!"
+
+
+def test_get_message_full_text_wraps_api_errors():
+    class _RaisingMessages:
+        def get(self, **kwargs):
+            raise RuntimeError("boom")
+
+    class _RaisingService:
+        def users(self):
+            return self
+
+        def messages(self):
+            return _RaisingMessages()
+
+    with pytest.raises(gmail_client.GmailError):
+        gmail_client.get_message_full_text("1", service=_RaisingService())
 
 
 class _FakeContext:

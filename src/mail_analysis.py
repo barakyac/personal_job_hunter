@@ -3,12 +3,12 @@ from email.utils import parsedate_to_datetime
 
 from src import ollama_client, storage
 
-# Classifying a handful of short emails against a fixed list of statuses is
-# much closer to job_extract's "simple structured copying" than to
-# fit_analysis's open-ended judgment call - the 4b model is ~3x faster than
-# ollama_client.DEFAULT_MODEL (9b) and was fine on this narrower task, which
-# matters a lot once "Analyze all" is looping it over every company serially.
-DEFAULT_MODEL = "qwen3.5:4b"
+# Uses the stronger default model, not job_extract's fast tier: classifying
+# mail against the STATUS_DEFINITIONS below is a judgment call (see
+# STATUS_DEFINITIONS' own comment below), not job_extract's "simple
+# structured copying" - accepting that "Analyze all" takes longer looping
+# over every company serially.
+DEFAULT_MODEL = ollama_client.DEFAULT_MODEL
 
 SYSTEM_PROMPT = (
     "You are a precise job-application assistant. You read a short batch of emails "
@@ -105,8 +105,11 @@ def analyze_company_mail(
     "N email(s) look like a rejection" banner - not via the model. Missing
     a rejection is the single worst failure mode here (the user keeps
     thinking they're still in process), and with "think" disabled for
-    speed the 4b model was demonstrably unreliable on exactly this case:
-    across repeated runs it sometimes wrote a "reason" that correctly
+    speed the 4b model (this module's fast tier at the time, before
+    DEFAULT_MODEL moved to the stronger tier - the keyword shortcut was
+    never re-tested against 9b because it's instant and free regardless of
+    which tier is configured) was demonstrably unreliable on exactly this
+    case: across repeated runs it sometimes wrote a "reason" that correctly
     paraphrased an obvious rejection email while still reporting no status
     signal at all. Re-enabling "think" fixed that but made a single call
     take anywhere from ~50s to 120s+ - unworkable for "Analyze all" looping

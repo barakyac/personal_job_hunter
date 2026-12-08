@@ -4,7 +4,8 @@ from src import ollama_client
 
 # Field extraction is simple structured copying, not judgment - 4b matched 9b's
 # output on test postings while running ~3x faster, so it gets its own default
-# here rather than sharing ollama_client.DEFAULT_MODEL (used for fit scoring).
+# here rather than sharing ollama_client.DEFAULT_MODEL (used for fit scoring
+# and mail classification).
 DEFAULT_MODEL = "qwen3.5:4b"
 
 SYSTEM_PROMPT = (
