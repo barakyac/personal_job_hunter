@@ -7,7 +7,7 @@ import html
 
 import streamlit as st
 
-from src import gmail_client, job_matching, job_search_client, layout, llm_providers, storage
+from src import apply_navigation, gmail_client, job_matching, job_search_client, layout, llm_providers, storage
 
 STATUS_FILTER_KEY = "matches_status_filter"
 
@@ -397,8 +397,12 @@ def _render_card(record: dict) -> None:
     key = _row_key(record)
     status = record.get("match_status") or storage.MATCH_STATUS_NEW
     with st.container(border=True, key=f"jh-match-card-{key}"), st.container(key=f"jh-match-row-{key}"):
-        cols = st.columns([0.35, 4.0, 0.8, 1.7, 1.6, 1.6, 0.6, 2.0, 0.6], gap="small", vertical_alignment="center")
-        icon_col, info_col, score_col, why_col, desc_col, open_col, save_col, apply_col, dismiss_col = cols
+        cols = st.columns(
+            [0.35, 4.0, 0.8, 1.7, 1.6, 1.6, 0.6, 2.0, 1.3, 0.6], gap="small", vertical_alignment="center"
+        )
+        icon_col, info_col, score_col, why_col, desc_col, open_col, save_col, apply_col, goto_apply_col, dismiss_col = (
+            cols
+        )
         with icon_col:
             st.markdown(layout.company_mark(record.get("company", "")), unsafe_allow_html=True)
         with info_col:
@@ -500,6 +504,8 @@ def _render_card(record: dict) -> None:
                             st.rerun()
                         else:
                             st.error("Couldn't find this match anymore - it may have been removed.")
+        with goto_apply_col:
+            apply_navigation.render_apply_button(record, key)
         with dismiss_col:
             if status == storage.MATCH_STATUS_DISMISSED:
                 if st.button("", key=f"match_restore_{key}", icon=":material/restore:", help="Restore to New"):
