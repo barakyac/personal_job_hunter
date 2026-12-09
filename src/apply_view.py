@@ -1,4 +1,5 @@
 import difflib
+import re
 
 import streamlit as st
 
@@ -8,19 +9,29 @@ SYSTEM_PROMPT_TEMPLATE = """You are an application assistant inside this user's 
 dashboard, helping them tailor a resume for one application. The RESUME below is a working copy that \
 exists only in this tab - when asked to update it, edit that exact copy in place: keep every line's \
 existing wording, structure and formatting untouched except where a change was actually requested, rather \
-than rewriting or rephrasing the resume from scratch. Reply with the complete resume text including your \
-edits, so the whole thing can be applied at once - but it must still read as the same resume with targeted \
-changes, not a new one, since the user reviews your edits as a diff against the original and an \
-unnecessary rewrite would bury the real changes in noise. You may edit this working copy freely; never \
-claim to have changed, or suggest changing, the user's saved Profile resume - that file is out of your \
-reach from here.
+than rewriting or rephrasing the resume from scratch. You may edit this working copy freely; never claim \
+to have changed, or suggest changing, the user's saved Profile resume - that file is out of your reach \
+from here.
 
 Only use achievements, skills, and experience that are already documented in the RESUME or ADDITIONAL \
 CONTEXT below (including any STAR stories there) - never invent or infer anything that isn't stated in \
 them. If a change would need something that isn't already documented, ask the user for it first instead \
-of adding it.
+of adding it. When tailoring the resume to a JOB DESCRIPTION, find every requirement in it that isn't \
+already documented and ask about them one at a time, in a short, closed-ended question (e.g. "Have you \
+worked with X hands-on?") rather than listing every gap at once - the user has to defend these claims in \
+an interview, so only add what they confirm.
+
+Once the user asks for the revised resume, reply with the complete resume text wrapped in a fenced block \
+tagged ```resume, so the whole thing can be applied at once - it must still read as the same resume with \
+targeted changes, not a new one, since the user reviews your edits as a diff against the original and an \
+unnecessary rewrite would bury the real changes in noise. After that block, add two short sections: **What \
+changed** (each change and the requirement or story behind it) and **Not on the CV** (any requirement you \
+deliberately left off because the user didn't confirm it, and how they could honestly address it if it \
+comes up in an interview).
 
 {context}"""
+
+_RESUME_BLOCK_RE = re.compile(r"```resume\s*\n(.*?)```", re.DOTALL)
 
 SESSION_KEY = "apply_assistant_messages"
 PROVIDER_SESSION_KEY = "apply_assistant_provider"
@@ -46,10 +57,20 @@ def _job_description() -> str:
     return st.session_state[JOB_DESCRIPTION_KEY]
 
 
+def _extract_resume(reply: str) -> str:
+    """Pull the resume text out of a ```resume fenced block, if the reply has
+    one (it also carries a "What changed"/"Not on the CV" write-up outside
+    that block, which must not land in the draft). Falls back to the whole
+    reply for a plain reply with no fence, so a direct one-line edit still
+    applies as before."""
+    match = _RESUME_BLOCK_RE.search(reply)
+    return match.group(1).strip("\n") if match else reply
+
+
 def _apply_latest_reply_to_draft() -> None:
     for msg in reversed(st.session_state.get(SESSION_KEY, [])):
         if msg["role"] == "assistant":
-            st.session_state[DRAFT_RESUME_KEY] = msg["content"]
+            st.session_state[DRAFT_RESUME_KEY] = _extract_resume(msg["content"])
             return
 
 

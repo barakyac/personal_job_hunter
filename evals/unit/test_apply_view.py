@@ -48,6 +48,44 @@ def test_system_prompt_requires_editing_in_place_not_rewriting():
     assert "not a new one" in prompt
 
 
+def test_system_prompt_asks_about_job_requirement_gaps_one_at_a_time():
+    # Regression guard: the assistant used to be free to dump every
+    # unconfirmed job requirement into one message (or skip asking and just
+    # propose a rewrite). It must instead surface gaps one short, closed-ended
+    # question at a time, since the user is the one who has to defend these
+    # claims in an interview.
+    from src import apply_view
+
+    prompt = apply_view.SYSTEM_PROMPT_TEMPLATE.format(context="")
+
+    assert "ask about them one at a time" in prompt
+    assert "```resume" in prompt
+    assert "**What changed**" in prompt
+    assert "**Not on the CV**" in prompt
+
+
+def test_apply_latest_reply_extracts_only_the_fenced_resume_block():
+    # The assistant's reply can carry a "What changed"/"Not on the CV"
+    # write-up around the ```resume fence - only the fenced resume itself
+    # must land in the working draft, not the surrounding commentary.
+    from src import apply_view
+
+    reply = (
+        "Here you go.\n\n"
+        "```resume\n"
+        "Tailored resume text.\n"
+        "```\n\n"
+        "**What changed**\n- Added X.\n\n**Not on the CV**\n- Y, not confirmed."
+    )
+    assert apply_view._extract_resume(reply) == "Tailored resume text."
+
+
+def test_apply_latest_reply_falls_back_to_the_whole_reply_without_a_fence():
+    from src import apply_view
+
+    assert apply_view._extract_resume("Just the resume text, no fence.") == "Just the resume text, no fence."
+
+
 def test_sending_a_message_includes_job_description_in_context(monkeypatch):
     storage.save_resume("Experienced backend engineer.")
     captured = {}
@@ -202,6 +240,29 @@ def test_applying_latest_reply_updates_the_differences_tab_immediately(monkeypat
     assert "-Experienced backend engineer." in diff_text
     assert "+Revised resume text." in diff_text
     assert not any("No changes from your saved resume yet." in c.value for c in at.caption)
+
+
+def test_applying_a_reply_with_changelog_only_puts_the_fenced_resume_in_the_draft(monkeypatch):
+    # End-to-end version of test_apply_latest_reply_extracts_only_the_fenced_resume_block:
+    # a real reply in the new ```resume + "What changed"/"Not on the CV" format must still
+    # leave only the resume text in the working draft, with the commentary visible in the
+    # chat history but never applied to it.
+    storage.save_resume("Experienced backend engineer.")
+    reply = (
+        "```resume\nExperienced backend engineer. Built things with Kubernetes.\n```\n\n"
+        "**What changed**\n- Added Kubernetes, from your STAR story.\n\n"
+        "**Not on the CV**\n- RAG, not confirmed hands-on."
+    )
+    monkeypatch.setattr(ollama_client, "chat", lambda messages, model=ollama_client.DEFAULT_MODEL, timeout=300: reply)
+
+    at = AppTest.from_function(_render_apply).run()
+    at = at.chat_input[0].set_value("Tailor it for this job").run()
+    assert any("Not on the CV" in m.value for m in at.markdown)
+
+    at = at.button(key="apply_assistant_apply_btn").click().run()
+
+    assert not at.exception
+    assert at.text_area(key="apply_resume_draft").value == "Experienced backend engineer. Built things with Kubernetes."
 
 
 def test_no_apply_button_before_any_assistant_reply():
