@@ -1,3 +1,5 @@
+import difflib
+
 import streamlit as st
 
 from src import llm_errors, llm_providers, storage
@@ -18,6 +20,9 @@ of adding it.
 SESSION_KEY = "apply_assistant_messages"
 PROVIDER_SESSION_KEY = "apply_assistant_provider"
 DRAFT_RESUME_KEY = "apply_resume_draft"
+JOB_DESCRIPTION_KEY = "apply_job_description"
+LEFT_VIEW_KEY = "apply_left_view"
+LEFT_VIEWS = ["Resume", "Job description", "Differences from original"]
 
 
 def _draft_resume() -> str:
@@ -30,6 +35,12 @@ def _reset_draft_resume() -> None:
     st.session_state[DRAFT_RESUME_KEY] = storage.load_resume()
 
 
+def _job_description() -> str:
+    if JOB_DESCRIPTION_KEY not in st.session_state:
+        st.session_state[JOB_DESCRIPTION_KEY] = ""
+    return st.session_state[JOB_DESCRIPTION_KEY]
+
+
 def _apply_latest_reply_to_draft() -> None:
     for msg in reversed(st.session_state.get(SESSION_KEY, [])):
         if msg["role"] == "assistant":
@@ -39,22 +50,58 @@ def _apply_latest_reply_to_draft() -> None:
 
 def _build_context() -> str:
     resume = _draft_resume()
+    job_description = _job_description()
     personal_context = storage.load_personal_context()
 
     parts = []
     if resume.strip():
         parts.append(f"RESUME:\n{resume}")
+    if job_description.strip():
+        parts.append(f"JOB DESCRIPTION:\n{job_description}")
     if personal_context.strip():
         parts.append(f"ADDITIONAL CONTEXT:\n{personal_context}")
     return "\n\n".join(parts)
 
 
-def _render_resume_panel() -> None:
-    st.subheader("Resume")
-    st.caption("A working copy for this application - edits here never touch your saved Profile resume.")
-    _draft_resume()
-    st.text_area("Resume", height=480, key=DRAFT_RESUME_KEY, label_visibility="collapsed")
-    st.button("Reset to saved resume", key="apply_resume_reset", on_click=_reset_draft_resume)
+def _resume_diff() -> str:
+    original = storage.load_resume()
+    draft = _draft_resume()
+    if original == draft:
+        return ""
+    return "\n".join(
+        difflib.unified_diff(
+            original.splitlines(), draft.splitlines(), fromfile="Saved resume", tofile="Working draft", lineterm=""
+        )
+    )
+
+
+def _render_left_panel() -> None:
+    view = st.segmented_control(
+        "View",
+        LEFT_VIEWS,
+        default="Resume",
+        key=LEFT_VIEW_KEY,
+        label_visibility="collapsed",
+    )
+    view = view or "Resume"
+    st.subheader(view)
+
+    if view == "Resume":
+        st.caption("A working copy for this application - edits here never touch your saved Profile resume.")
+        _draft_resume()
+        st.text_area("Resume", height=440, key=DRAFT_RESUME_KEY, label_visibility="collapsed")
+        st.button("Reset to saved resume", key="apply_resume_reset", on_click=_reset_draft_resume)
+    elif view == "Job description":
+        st.caption("Paste the job description you're applying to - the assistant uses it to tailor suggestions.")
+        _job_description()
+        st.text_area("Job description", height=440, key=JOB_DESCRIPTION_KEY, label_visibility="collapsed")
+    else:
+        st.caption("Lines changed between your saved resume and this working draft.")
+        diff = _resume_diff()
+        if diff:
+            st.code(diff, language="diff")
+        else:
+            st.caption("No changes from your saved resume yet.")
 
 
 def _render_assistant_panel() -> None:
@@ -108,6 +155,6 @@ def render() -> None:
 
     resume_col, assistant_col = st.columns(2)
     with resume_col:
-        _render_resume_panel()
+        _render_left_panel()
     with assistant_col:
         _render_assistant_panel()

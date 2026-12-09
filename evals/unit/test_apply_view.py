@@ -34,6 +34,65 @@ def test_system_prompt_forbids_inventing_unsupported_content():
     assert "ask the user for it first" in prompt
 
 
+def test_sending_a_message_includes_job_description_in_context(monkeypatch):
+    storage.save_resume("Experienced backend engineer.")
+    captured = {}
+
+    def fake_chat(messages, model=ollama_client.DEFAULT_MODEL, timeout=300):
+        captured["messages"] = messages
+        return "Suggestion."
+
+    monkeypatch.setattr(ollama_client, "chat", fake_chat)
+
+    at = AppTest.from_function(_render_apply).run()
+    at.segmented_control(key="apply_left_view").set_value("Job description").run()
+    at.text_area(key="apply_job_description").set_value("Looking for a senior backend engineer.").run()
+    at.chat_input[0].set_value("Tailor my resume to this job.").run()
+
+    assert not at.exception
+    assert "Looking for a senior backend engineer." in captured["messages"][0]["content"]
+
+
+def test_default_view_shows_resume_editor():
+    at = AppTest.from_function(_render_apply).run()
+
+    assert not at.exception
+    assert any(t.key == "apply_resume_draft" for t in at.text_area)
+    assert not any(t.key == "apply_job_description" for t in at.text_area)
+
+
+def test_switching_to_job_description_view_shows_its_editor():
+    at = AppTest.from_function(_render_apply).run()
+    at.segmented_control(key="apply_left_view").set_value("Job description").run()
+
+    assert not at.exception
+    assert any(t.key == "apply_job_description" for t in at.text_area)
+    assert not any(t.key == "apply_resume_draft" for t in at.text_area)
+
+
+def test_diff_view_shows_no_changes_when_draft_matches_saved_resume():
+    storage.save_resume("Experienced backend engineer.")
+
+    at = AppTest.from_function(_render_apply).run()
+    at.segmented_control(key="apply_left_view").set_value("Differences from original").run()
+
+    assert not at.exception
+    assert any("No changes from your saved resume yet." in c.value for c in at.caption)
+
+
+def test_diff_view_shows_unified_diff_after_editing_draft():
+    storage.save_resume("Experienced backend engineer.")
+
+    at = AppTest.from_function(_render_apply).run()
+    at.text_area(key="apply_resume_draft").set_value("Tailored draft for this job.").run()
+    at = at.segmented_control(key="apply_left_view").set_value("Differences from original").run()
+
+    assert not at.exception
+    diff_text = "\n".join(c.value for c in at.code)
+    assert "-Experienced backend engineer." in diff_text
+    assert "+Tailored draft for this job." in diff_text
+
+
 def test_resume_panel_starts_from_saved_resume_but_is_editable():
     storage.save_resume("Experienced backend engineer.")
 
