@@ -34,6 +34,20 @@ def test_system_prompt_forbids_inventing_unsupported_content():
     assert "ask the user for it first" in prompt
 
 
+def test_system_prompt_requires_editing_in_place_not_rewriting():
+    # Regression guard: the assistant used to be told only to "reply with
+    # the complete revised resume text," with nothing stopping it from
+    # rephrasing/rewriting the whole document from scratch instead of
+    # editing the existing copy - which buries the real changes in noise
+    # once "Differences from original" diffs it against the saved resume.
+    from src import apply_view
+
+    prompt = apply_view.SYSTEM_PROMPT_TEMPLATE.format(context="")
+
+    assert "edit that exact copy in place" in prompt
+    assert "not a new one" in prompt
+
+
 def test_sending_a_message_includes_job_description_in_context(monkeypatch):
     storage.save_resume("Experienced backend engineer.")
     captured = {}
@@ -166,10 +180,63 @@ def test_apply_latest_reply_button_updates_draft_without_touching_saved_resume(m
     assert storage.load_resume() == "Experienced backend engineer."
 
 
+def test_applying_latest_reply_updates_the_differences_tab_immediately(monkeypatch):
+    # Regression guard: the diff must reflect the new draft right away when
+    # "Apply latest reply to working resume" is clicked while already on the
+    # "Differences from original" tab - not just on the "Resume" tab, and not
+    # only after switching away and back.
+    storage.save_resume("Experienced backend engineer.")
+    monkeypatch.setattr(
+        ollama_client, "chat", lambda messages, model=ollama_client.DEFAULT_MODEL, timeout=300: "Revised resume text."
+    )
+
+    at = AppTest.from_function(_render_apply).run()
+    at.segmented_control(key="apply_left_view").set_value("Differences from original").run()
+    at = at.chat_input[0].set_value("Rewrite it for me").run()
+    assert any("No changes from your saved resume yet." in c.value for c in at.caption)
+
+    at = at.button(key="apply_assistant_apply_btn").click().run()
+
+    assert not at.exception
+    diff_text = "\n".join(c.value for c in at.code)
+    assert "-Experienced backend engineer." in diff_text
+    assert "+Revised resume text." in diff_text
+    assert not any("No changes from your saved resume yet." in c.value for c in at.caption)
+
+
 def test_no_apply_button_before_any_assistant_reply():
     at = AppTest.from_function(_render_apply).run()
 
     assert not any(b.key == "apply_assistant_apply_btn" for b in at.button)
+
+
+def test_restart_button_disabled_with_no_conversation():
+    at = AppTest.from_function(_render_apply).run()
+
+    assert at.button(key="apply_assistant_restart_btn").disabled
+
+
+def test_restart_button_clears_the_conversation_without_touching_the_draft(monkeypatch):
+    storage.save_resume("Experienced backend engineer.")
+    monkeypatch.setattr(
+        ollama_client, "chat", lambda messages, model=ollama_client.DEFAULT_MODEL, timeout=300: "Revised resume text."
+    )
+
+    at = AppTest.from_function(_render_apply).run()
+    at.chat_input[0].set_value("Rewrite it for me").run()
+    at = at.button(key="apply_assistant_apply_btn").click().run()
+    draft_after_apply = at.text_area(key="apply_resume_draft").value
+
+    assert not at.button(key="apply_assistant_restart_btn").disabled
+
+    at = at.button(key="apply_assistant_restart_btn").click().run()
+
+    assert not at.exception
+    assert at.session_state["apply_assistant_messages"] == []
+    assert any("Ask how to improve the working resume before applying." in c.value for c in at.caption)
+    # Restarting the chat must not revert edits already applied to the draft.
+    assert at.text_area(key="apply_resume_draft").value == draft_after_apply
+    assert at.button(key="apply_assistant_restart_btn").disabled
 
 
 def test_ollama_error_is_shown_instead_of_crashing(monkeypatch):

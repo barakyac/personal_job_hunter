@@ -6,9 +6,14 @@ from src import llm_errors, llm_providers, storage
 
 SYSTEM_PROMPT_TEMPLATE = """You are an application assistant inside this user's personal job-hunting \
 dashboard, helping them tailor a resume for one application. The RESUME below is a working copy that \
-exists only in this tab - when asked to update it, reply with the complete revised resume text so it \
-can be applied. You may edit this working copy freely; never claim to have changed, or suggest changing, \
-the user's saved Profile resume - that file is out of your reach from here.
+exists only in this tab - when asked to update it, edit that exact copy in place: keep every line's \
+existing wording, structure and formatting untouched except where a change was actually requested, rather \
+than rewriting or rephrasing the resume from scratch. Reply with the complete resume text including your \
+edits, so the whole thing can be applied at once - but it must still read as the same resume with targeted \
+changes, not a new one, since the user reviews your edits as a diff against the original and an \
+unnecessary rewrite would bury the real changes in noise. You may edit this working copy freely; never \
+claim to have changed, or suggest changing, the user's saved Profile resume - that file is out of your \
+reach from here.
 
 Only use achievements, skills, and experience that are already documented in the RESUME or ADDITIONAL \
 CONTEXT below (including any STAR stories there) - never invent or infer anything that isn't stated in \
@@ -104,15 +109,30 @@ def _render_left_panel() -> None:
             st.caption("No changes from your saved resume yet.")
 
 
+def _restart_conversation() -> None:
+    st.session_state[SESSION_KEY] = []
+
+
 def _render_assistant_panel() -> None:
-    st.subheader("Application Assistant")
+    if SESSION_KEY not in st.session_state:
+        st.session_state[SESSION_KEY] = []
+
+    header_col, restart_col = st.columns([4, 1], vertical_alignment="center")
+    with header_col:
+        st.subheader("Application Assistant")
+    with restart_col:
+        st.button(
+            "Restart",
+            key="apply_assistant_restart_btn",
+            icon=":material/refresh:",
+            help="Clear this conversation and start over - the working resume on the left is untouched.",
+            on_click=_restart_conversation,
+            disabled=not st.session_state[SESSION_KEY],
+        )
     st.caption("Suggestions for updating the working resume on the left - your saved Profile resume is untouched.")
 
     provider = llm_providers.render_picker(key=PROVIDER_SESSION_KEY)
     st.caption(provider["fast_label"])
-
-    if SESSION_KEY not in st.session_state:
-        st.session_state[SESSION_KEY] = []
 
     history = st.container(height=380)
     if not st.session_state[SESSION_KEY]:

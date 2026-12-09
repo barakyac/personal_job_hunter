@@ -12,3 +12,7 @@ data-backup/
 .pytest_cache/
 .boost/
 .coverage
+
+# Streamlit agent skill (environment-specific symlink into .venv)
+.agents/skills/developing-with-streamlit
+.claude/skills/developing-with-streamlit
