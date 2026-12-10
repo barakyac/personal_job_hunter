@@ -21,7 +21,7 @@ def render(show_header: bool = True) -> None:
         width="stretch",
         key="applied_editor",
         column_config={
-            "company": st.column_config.TextColumn("Company", required=True),
+            "company": st.column_config.TextColumn("Company"),
             "title": st.column_config.TextColumn("Title"),
             "link": st.column_config.LinkColumn("Link", display_text="Open ↗"),
             "location": st.column_config.TextColumn("Location"),
@@ -30,6 +30,8 @@ def render(show_header: bool = True) -> None:
             "date_applied": st.column_config.DateColumn("Date Applied", default=date.today()),
             "status": st.column_config.SelectboxColumn("Status", options=storage.STATUS_OPTIONS, default="Applied"),
             "rejected_from_stage": st.column_config.TextColumn("Rejected From", disabled=True),
+            "source": st.column_config.SelectboxColumn("Source", options=["", *storage.APPLICATION_SOURCE_OPTIONS]),
+            "recruiter": st.column_config.TextColumn("Recruiter / Agency"),
             "notes": st.column_config.TextColumn("Notes"),
             "call_notes": st.column_config.TextColumn("Call Notes", width="large"),
             "description": st.column_config.TextColumn("Job Description", width="large"),
@@ -44,7 +46,7 @@ def render(show_header: bool = True) -> None:
     unsaved = not edited.equals(df)
 
     if st.button("Save changes", key="save_applied_btn", type="primary"):
-        records = storage.from_dataframe(edited, date_cols=["date_saved", "date_applied"])
+        records = storage.from_dataframe(edited, date_cols=["date_saved", "date_applied"], alt_col="recruiter")
         for record in records:
             if not record.get("status"):
                 record["status"] = "Applied"

@@ -6,6 +6,7 @@ unmodified/near-unmodified so their existing tests keep targeting them
 directly - this module only adds the toolbar, the quick "Add application"
 dialog, and the compact Completed list."""
 
+import html
 from datetime import date
 
 import streamlit as st
@@ -17,7 +18,16 @@ _ALREADY_TRACKED_BUCKETS = {"saved": "Saved Jobs", "applied": "Applied Positions
 _ingestion_service = JobIngestionService()
 
 
-def _create_application(company: str, title: str, link: str, location: str, date_applied, status: str) -> dict:
+def _create_application(
+    company: str,
+    title: str,
+    link: str,
+    location: str,
+    date_applied,
+    status: str,
+    source: str = "",
+    recruiter: str = "",
+) -> dict:
     candidate = {
         "company": company.strip(),
         "title": title.strip(),
@@ -26,6 +36,8 @@ def _create_application(company: str, title: str, link: str, location: str, date
         "date_saved": date_applied.isoformat(),
         "date_applied": date_applied.isoformat(),
         "status": status,
+        "source": source,
+        "recruiter": recruiter.strip(),
         "notes": "",
     }
     return _ingestion_service.ingest_tracked_record(
@@ -43,27 +55,82 @@ def _already_tracked_warning(company: str, result: dict) -> str:
     return f"{company} is already tracked in {bucket} - not added again."
 
 
+def _mark_add_app_stage_touched() -> None:
+    """on_change for the Stage selectbox itself - once the user has
+    deliberately picked a stage (even "Applied", picked back on purpose),
+    _sync_add_app_stage_for_source below must never overwrite it again."""
+    st.session_state["add_app_status_touched"] = True
+
+
+def _sync_add_app_stage_for_source() -> None:
+    """on_change for "How this came about" - bumps the Add application
+    dialog's Stage default from "Applied" to "First Call" the moment
+    Headhunter / Recruiter is picked. A position that reached you through a
+    recruiter already implies they've talked to you about it - starting
+    that at the bare "Applied" stage (meant for "just sent it in, haven't
+    heard anything yet") undersells where it actually stands.
+
+    Runs as this widget's own on_change - fires before the rest of the
+    dialog's widgets are (re-)instantiated for the run the click triggers,
+    same callback-ordering board_view's _save_call_details relies on - so
+    the Stage selectbox below picks up the new session_state value on this
+    same rerun. Only ever nudges Stage forward, and only while it's still
+    untouched (see _mark_add_app_stage_touched): switching source away from
+    Headhunter again never reverts it, and a stage the user picked
+    themselves is never overwritten."""
+    if st.session_state.get("add_app_source") == storage.APPLICATION_SOURCE_HEADHUNTER and not st.session_state.get(
+        "add_app_status_touched"
+    ):
+        st.session_state["add_app_status"] = "First Call"
+
+
 @st.dialog("Add application")
 def _add_application_dialog() -> None:
-    company = st.text_input("Company :red[*]", key="add_app_company")
+    company = st.text_input("Company (leave blank only if a recruiter hasn't named it yet)", key="add_app_company")
     title = st.text_input("Title", key="add_app_title")
-    link = st.text_input("Posting link", key="add_app_link")
+    link = st.text_input(
+        "Posting link (optional - leave blank if there isn't one, e.g. a headhunter lead)", key="add_app_link"
+    )
     location = st.text_input("Location", key="add_app_location")
     date_applied = st.date_input("Date applied", value=date.today(), key="add_app_date")
-    status = st.selectbox("Stage", options=storage.STATUS_OPTIONS, index=0, key="add_app_status")
+    status = st.selectbox(
+        "Stage",
+        options=storage.STATUS_OPTIONS,
+        index=0,
+        key="add_app_status",
+        on_change=_mark_add_app_stage_touched,
+    )
+    source = st.selectbox(
+        "How this came about",
+        options=["", *storage.APPLICATION_SOURCE_OPTIONS],
+        format_func=lambda s: s or "Not specified",
+        key="add_app_source",
+        on_change=_sync_add_app_stage_for_source,
+    )
+    recruiter = ""
+    if source == storage.APPLICATION_SOURCE_HEADHUNTER:
+        recruiter = st.text_input(
+            "Recruiter / agency",
+            key="add_app_recruiter",
+            help="If the recruiter hasn't named the company yet (a confidential search), you can "
+            "leave Company blank and fill this in instead - come back and add the company once "
+            "you learn it.",
+        )
 
     if st.button("Add application", key="confirm_add_application_btn", type="primary"):
-        if not company.strip():
-            st.error("Company is required.")
+        if not company.strip() and not recruiter.strip():
+            st.error("Add a company, or - if a recruiter hasn't named it yet - at least who the recruiter is.")
             return
-        result = _create_application(company, title, link, location, date_applied, status)
+        result = _create_application(company, title, link, location, date_applied, status, source, recruiter)
+        display_name = company.strip() or recruiter.strip()
         if result["added"]:
-            st.success(f"Added {company.strip()}.")
+            st.session_state.pop("add_app_status_touched", None)
+            st.success(f"Added {display_name}.")
             st.rerun()
         elif result["reason"] == "invalid":
-            st.error("Company is required.")
+            st.error("Add a company, or - if a recruiter hasn't named it yet - at least who the recruiter is.")
         else:
-            st.warning(_already_tracked_warning(company.strip(), result))
+            st.warning(_already_tracked_warning(display_name, result))
 
 
 _OUTCOME_FILTERS = {
@@ -99,9 +166,9 @@ def _render_completed() -> None:
             cols = st.columns([3, 1.4, 1.6, 1.6, 1])
             with cols[0]:
                 st.markdown(
-                    layout.company_mark(r.get("company", ""))
-                    + f'<span style="font-weight:700;">{r.get("company") or "Unknown company"}</span>'
-                    + f" - {r.get('title') or 'Untitled'}",
+                    layout.company_mark(r.get("company") or r.get("recruiter") or "")
+                    + f'<span style="font-weight:700;">{html.escape(board_view.display_company(r))}</span>'
+                    + f" - {html.escape(r.get('title') or 'Untitled')}",
                     unsafe_allow_html=True,
                 )
             with cols[1]:
@@ -126,6 +193,11 @@ def render() -> None:
         primary_label="Add application",
         primary_key="add_application_btn",
     ):
+        # A stage the user touched in a dialog they then dismissed (no add)
+        # must not suppress the Headhunter auto-bump the next time they open
+        # this dialog fresh - only a touch *within* the dialog that leads to
+        # an actual add should stick (see _mark_add_app_stage_touched).
+        st.session_state.pop("add_app_status_touched", None)
         _add_application_dialog()
 
     active_applied = storage.load_applied()

@@ -1,7 +1,7 @@
 import streamlit as st
 from dotenv import load_dotenv
 
-from src import apply_view, applications_view, layout, mail_view, matches_view, resume_view, saved_view
+from src import applications_view, apply_view, layout, mail_view, matches_view, resume_view, saved_view
 
 load_dotenv()  # picks up ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_OAUTH_CLIENT_* from a local .env, if present
 

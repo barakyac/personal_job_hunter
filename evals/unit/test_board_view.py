@@ -337,6 +337,86 @@ def test_details_button_opens_dialog_with_editable_fields():
     assert at.button(key="save_details_0") is not None
 
 
+def test_display_company_prefers_the_company_when_set():
+    from src import board_view
+
+    record = {"company": "Acme", "source": storage.APPLICATION_SOURCE_HEADHUNTER, "recruiter": "Jane Doe"}
+    assert board_view.display_company(record) == "Acme"
+
+
+def test_display_company_falls_back_to_the_recruiter_for_an_unnamed_headhunter_lead():
+    from src import board_view
+
+    record = {"source": storage.APPLICATION_SOURCE_HEADHUNTER, "recruiter": "Jane Doe @ TalentScout"}
+    assert board_view.display_company(record) == "Headhunter lead via Jane Doe @ TalentScout"
+
+
+def test_display_company_falls_back_to_unknown_company_with_nothing_to_go_on():
+    from src import board_view
+
+    assert board_view.display_company({}) == "Unknown company"
+
+
+def test_board_renders_a_headhunter_lead_with_no_company():
+    storage.save_applied(
+        [
+            {
+                "title": "Backend",
+                "status": "Applied",
+                "source": storage.APPLICATION_SOURCE_HEADHUNTER,
+                "recruiter": "Jane Doe @ TalentScout",
+            }
+        ]
+    )
+
+    at = AppTest.from_function(_render_pipeline_board).run()
+
+    assert not at.exception
+    assert any("Headhunter lead via Jane Doe @ TalentScout" in m.value for m in at.markdown)
+
+
+def test_board_shows_via_headhunter_caption_when_neither_company_nor_recruiter_known():
+    # Previously this case (Headhunter source, but no company and no
+    # recruiter on record) showed nothing at all - the source_bit guard
+    # only fired when a company was present. The headline already covers
+    # the "no company, but a recruiter is known" case; this is the
+    # remaining gap.
+    storage.save_applied([{"title": "Backend", "status": "Applied", "source": storage.APPLICATION_SOURCE_HEADHUNTER}])
+
+    at = AppTest.from_function(_render_pipeline_board).run()
+
+    assert not at.exception
+    assert any("via headhunter" in c.value for c in at.caption)
+
+
+def test_call_details_dialog_preserves_recruiter_when_source_changed_away_from_headhunter():
+    # Regression: the recruiter field used to be hard-cleared to "" whenever
+    # source wasn't Headhunter, so switching source by mistake (or before
+    # learning the company) destroyed the only identifying info on a
+    # confidential lead.
+    storage.save_applied(
+        [
+            {
+                "company": "",
+                "title": "Backend",
+                "status": "Applied",
+                "source": storage.APPLICATION_SOURCE_HEADHUNTER,
+                "recruiter": "Jane Doe",
+            }
+        ]
+    )
+
+    at = AppTest.from_function(_render_pipeline_board).run()
+    at.button(key="details_btn_0").click().run()
+    at = at.selectbox(key="details_source_0").select("").run()
+    at.button(key="save_details_0").click().run()
+
+    assert not at.exception
+    [record] = storage.load_applied()
+    assert record["source"] == ""
+    assert record["recruiter"] == "Jane Doe"
+
+
 def test_call_details_dialog_embeds_the_assistant_chat():
     storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
 

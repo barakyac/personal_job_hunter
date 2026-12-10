@@ -348,14 +348,28 @@ class JobValidator:
 
     def validate_destination_candidate(self, candidate: dict) -> str | None:
         """None when keepable, else "invalid" - Saved Jobs and Applied
-        Positions only ever require a company. Same malformed-input
-        guard as validate_match_candidate: not a dict, or company isn't a
-        string, is "invalid" rather than a crash."""
+        Positions require a company, with one exception: a candidate
+        carrying a non-empty "recruiter" is kept even with no company, since
+        a headhunter can reach out about a confidential/unnamed search
+        before ever naming the company, and recruiter is itself enough to
+        identify the lead and follow up on later - there's nothing else
+        here (no link, no description) that this record could otherwise be
+        found or recognized by. Saved Jobs candidates never carry a
+        "recruiter" field (nothing in that flow sets one), so this
+        exception only ever applies in practice to an Applied Positions
+        addition - still checked generically here rather than gated on
+        `destination`, consistent with everything else in this method.
+
+        Same malformed-input guard as validate_match_candidate: not a dict,
+        or company/recruiter isn't a string, is "invalid" rather than a
+        crash."""
         if not isinstance(candidate, dict):
             return "invalid"
-        if not to_text(candidate.get("company")).strip():
-            return "invalid"
-        return None
+        if to_text(candidate.get("company")).strip():
+            return None
+        if to_text(candidate.get("recruiter")).strip():
+            return None
+        return "invalid"
 
     def build_saved_record(self, candidate: dict) -> dict:
         """Saved Jobs' own field defaults for a brand-new record - every
@@ -396,7 +410,17 @@ class JobValidator:
         see build_saved_record: every field here is read through to_text()
         the same way. Defaults to today's date and the pipeline's baseline
         "Applied" stage, both overridable by the candidate (e.g. a user-
-        chosen initial stage, or an email's own received date)."""
+        chosen initial stage, or an email's own received date).
+
+        "source" (how this application came about - Direct, Headhunter /
+        Recruiter, Referral, Other) defaults to "" rather than "Direct":
+        nothing about a candidate reaching this method (an email, a pasted
+        link, a bare manual add) is itself proof of which channel it came
+        through, so an unspecified source stays unspecified instead of
+        being guessed. "recruiter" (who reached out, free text) only ever
+        means something once a source is set, but is still read through the
+        same way regardless, so a malformed value can't slip past as
+        anything but ""."""
         today = dt.date.today().isoformat()
         return {
             "company": to_text(candidate.get("company")).strip(),
@@ -408,6 +432,8 @@ class JobValidator:
             "date_applied": to_text(candidate.get("date_applied")) or today,
             "status": to_text(candidate.get("status")) or "Applied",
             "rejected_from_stage": to_text(candidate.get("rejected_from_stage")),
+            "source": to_text(candidate.get("source")),
+            "recruiter": to_text(candidate.get("recruiter")).strip(),
             "notes": to_text(candidate.get("notes")),
             "call_notes": to_text(candidate.get("call_notes")),
             "description": to_text(candidate.get("description")),
