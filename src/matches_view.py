@@ -397,9 +397,7 @@ def _render_card(record: dict) -> None:
     key = _row_key(record)
     status = record.get("match_status") or storage.MATCH_STATUS_NEW
     with st.container(border=True, key=f"jh-match-card-{key}"), st.container(key=f"jh-match-row-{key}"):
-        cols = st.columns(
-            [0.35, 4.0, 0.8, 1.7, 1.6, 1.6, 0.6, 2.0, 1.3, 0.6], gap="small", vertical_alignment="center"
-        )
+        cols = st.columns([0.35, 4.0, 0.8, 1.7, 1.6, 1.6, 0.6, 2.0, 1.3, 0.6], gap="small", vertical_alignment="center")
         icon_col, info_col, score_col, why_col, desc_col, open_col, save_col, apply_col, goto_apply_col, dismiss_col = (
             cols
         )
