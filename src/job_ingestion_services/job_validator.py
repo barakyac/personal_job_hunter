@@ -193,7 +193,17 @@ class JobValidator:
         if not excludes:
             return True
         haystack = self._norm(candidate.get("title", ""))
-        return not any(k in haystack for k in excludes)
+        return not any(self._keyword_in_title(k, haystack) for k in excludes)
+
+    def _keyword_in_title(self, keyword: str, haystack: str) -> bool:
+        """Whole-word/phrase match, not a plain substring: a bare "c" must
+        not hit "Backend" or "Agentic". \\b doesn't work here since it's
+        defined around \\w, which excludes "+" - "c++" would never see a
+        boundary right after its trailing "+". Match on alphanumeric
+        adjacency instead, so "c++" and "c" both match only when not
+        glued to a letter or digit on either side."""
+        pattern = r"(?<![a-z0-9])" + re.escape(keyword) + r"(?![a-z0-9])"
+        return re.search(pattern, haystack) is not None
 
     def _norm(self, text) -> str:
         return re.sub(r"\s+", " ", to_text(text).strip().lower())

@@ -69,6 +69,23 @@ def test_passes_profile_filters_excludes_by_title_only():
     assert validator.passes_profile_filters({"title": "Backend Engineer"}, profile) is True
 
 
+def test_passes_profile_filters_matches_whole_word_not_any_substring():
+    # A bare "c" must exclude a C-focused title but not "Backend" or
+    # "Agentic", which merely contain the letter c.
+    profile = {"exclude_keywords": ["c"]}
+    assert validator.passes_profile_filters({"title": "Senior Backend Engineer"}, profile) is True
+    assert validator.passes_profile_filters({"title": "Agentic Software Engineer"}, profile) is True
+    assert validator.passes_profile_filters({"title": "C Developer"}, profile) is False
+
+
+def test_passes_profile_filters_matches_keyword_with_punctuation():
+    # "c++" ends in a non-word character, so a naive \b-based match would
+    # never find a trailing boundary right after the second "+".
+    profile = {"exclude_keywords": ["c++"]}
+    assert validator.passes_profile_filters({"title": "Senior C++ Engineer"}, profile) is False
+    assert validator.passes_profile_filters({"title": "Senior Backend Engineer"}, profile) is True
+
+
 # --- validate_destination_candidate (Saved Jobs / Applied Positions) -------
 
 
