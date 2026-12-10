@@ -113,6 +113,23 @@ SAVED_COLUMNS = [
     *FIT_DETAIL_COLUMNS,
     "required_years_min",
 ]
+# How this application came about - the user's own channel into the role
+# (who they talked to), set manually when adding or editing an application.
+# Distinct from MATCH_SOURCE_* above, which track how Matching Jobs
+# *discovered* a candidate posting automatically; nothing here is ever
+# inferred the way those are - an unspecified source stays "" (see
+# JobValidator.build_applied_record), never guessed as "Direct".
+APPLICATION_SOURCE_DIRECT = "Direct"
+APPLICATION_SOURCE_HEADHUNTER = "Headhunter / Recruiter"
+APPLICATION_SOURCE_REFERRAL = "Referral"
+APPLICATION_SOURCE_OTHER = "Other"
+APPLICATION_SOURCE_OPTIONS = [
+    APPLICATION_SOURCE_DIRECT,
+    APPLICATION_SOURCE_HEADHUNTER,
+    APPLICATION_SOURCE_REFERRAL,
+    APPLICATION_SOURCE_OTHER,
+]
+
 APPLIED_COLUMNS = [
     "company",
     "title",
@@ -123,6 +140,8 @@ APPLIED_COLUMNS = [
     "date_applied",
     "status",
     "rejected_from_stage",
+    "source",
+    "recruiter",
     "notes",
     "call_notes",
     "description",

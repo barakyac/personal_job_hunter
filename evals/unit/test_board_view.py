@@ -337,6 +337,44 @@ def test_details_button_opens_dialog_with_editable_fields():
     assert at.button(key="save_details_0") is not None
 
 
+def test_display_company_prefers_the_company_when_set():
+    from src import board_view
+
+    record = {"company": "Acme", "source": storage.APPLICATION_SOURCE_HEADHUNTER, "recruiter": "Jane Doe"}
+    assert board_view.display_company(record) == "Acme"
+
+
+def test_display_company_falls_back_to_the_recruiter_for_an_unnamed_headhunter_lead():
+    from src import board_view
+
+    record = {"source": storage.APPLICATION_SOURCE_HEADHUNTER, "recruiter": "Jane Doe @ TalentScout"}
+    assert board_view.display_company(record) == "Headhunter lead via Jane Doe @ TalentScout"
+
+
+def test_display_company_falls_back_to_unknown_company_with_nothing_to_go_on():
+    from src import board_view
+
+    assert board_view.display_company({}) == "Unknown company"
+
+
+def test_board_renders_a_headhunter_lead_with_no_company():
+    storage.save_applied(
+        [
+            {
+                "title": "Backend",
+                "status": "Applied",
+                "source": storage.APPLICATION_SOURCE_HEADHUNTER,
+                "recruiter": "Jane Doe @ TalentScout",
+            }
+        ]
+    )
+
+    at = AppTest.from_function(_render_pipeline_board).run()
+
+    assert not at.exception
+    assert any("Headhunter lead via Jane Doe @ TalentScout" in m.value for m in at.markdown)
+
+
 def test_call_details_dialog_embeds_the_assistant_chat():
     storage.save_applied([{"company": "Acme", "title": "Backend", "status": "Applied"}])
 

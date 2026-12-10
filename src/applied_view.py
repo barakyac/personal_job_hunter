@@ -30,6 +30,8 @@ def render(show_header: bool = True) -> None:
             "date_applied": st.column_config.DateColumn("Date Applied", default=date.today()),
             "status": st.column_config.SelectboxColumn("Status", options=storage.STATUS_OPTIONS, default="Applied"),
             "rejected_from_stage": st.column_config.TextColumn("Rejected From", disabled=True),
+            "source": st.column_config.SelectboxColumn("Source", options=["", *storage.APPLICATION_SOURCE_OPTIONS]),
+            "recruiter": st.column_config.TextColumn("Recruiter / Agency"),
             "notes": st.column_config.TextColumn("Notes"),
             "call_notes": st.column_config.TextColumn("Call Notes", width="large"),
             "description": st.column_config.TextColumn("Job Description", width="large"),

@@ -95,6 +95,17 @@ def test_validate_destination_candidate_requires_only_a_company():
     assert validator.validate_destination_candidate({}) == "invalid"
 
 
+def test_validate_destination_candidate_accepts_a_recruiter_with_no_company_yet():
+    # A headhunter reaching out about a confidential search before naming
+    # the company - recruiter alone is enough to keep the lead.
+    assert validator.validate_destination_candidate({"recruiter": "Jane Doe"}) is None
+
+
+def test_validate_destination_candidate_still_rejects_a_blank_recruiter():
+    assert validator.validate_destination_candidate({"recruiter": "   "}) == "invalid"
+    assert validator.validate_destination_candidate({"recruiter": 123}) == "invalid"
+
+
 # --- build_saved_record ------------------------------------------------------
 
 
@@ -284,6 +295,13 @@ def test_build_applied_record_defaults_status_applied_and_todays_date():
     assert record["date_saved"] == ""
     assert record["rejected_from_stage"] == ""
     assert record["call_notes"] == ""
+
+
+def test_build_applied_record_keeps_a_recruiter_with_no_company():
+    record = validator.build_applied_record({"recruiter": "Jane Doe @ TalentScout", "source": "Headhunter / Recruiter"})
+    assert record["company"] == ""
+    assert record["recruiter"] == "Jane Doe @ TalentScout"
+    assert record["source"] == "Headhunter / Recruiter"
 
 
 def test_build_applied_record_keeps_caller_supplied_status_and_dates():

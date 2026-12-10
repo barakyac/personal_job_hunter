@@ -44,6 +44,42 @@ def test_create_application_writes_the_record():
     assert applied[0]["date_applied"] == "2026-01-02"
 
 
+def test_selecting_headhunter_source_bumps_the_stage_default_to_first_call():
+    at = AppTest.from_function(_render_applications).run()
+    at.button(key="add_application_btn").click().run()
+
+    assert at.selectbox(key="add_app_status").value == "Applied"
+
+    at.selectbox(key="add_app_source").select(storage.APPLICATION_SOURCE_HEADHUNTER).run()
+
+    assert at.selectbox(key="add_app_status").value == "First Call"
+
+
+def test_a_manually_chosen_stage_is_not_overridden_by_picking_headhunter():
+    at = AppTest.from_function(_render_applications).run()
+    at.button(key="add_application_btn").click().run()
+
+    at.selectbox(key="add_app_status").select("Interview").run()
+    at.selectbox(key="add_app_source").select(storage.APPLICATION_SOURCE_HEADHUNTER).run()
+
+    assert at.selectbox(key="add_app_status").value == "Interview"
+
+
+def test_create_application_accepts_a_headhunter_lead_with_no_company():
+    from datetime import date
+
+    from src import applications_view, storage
+
+    result = applications_view._create_application(
+        "", "Backend", "", "", date(2026, 1, 2), "Applied", storage.APPLICATION_SOURCE_HEADHUNTER, "Jane Doe"
+    )
+
+    assert result["added"] is True
+    applied = storage.load_applied()
+    assert applied[0]["company"] == ""
+    assert applied[0]["recruiter"] == "Jane Doe"
+
+
 def test_create_application_skips_a_duplicate_already_saved_without_duplicating():
     storage.save_saved([{"company": "Acme", "title": "Backend", "link": "https://acme.example/1"}])
 
