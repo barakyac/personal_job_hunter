@@ -1,3 +1,4 @@
+import html
 from datetime import date, datetime
 
 import streamlit as st
@@ -40,8 +41,9 @@ def display_company(record: dict) -> str:
     recruiter's name for a Headhunter-sourced application whose company
     isn't known yet (a confidential search) rather than a bare "Unknown
     company" - that fallback is meant for data that's simply missing, and
-    would otherwise make a genuine anonymous lead look like one instead of
-    what it actually is: real information, just not the company name yet."""
+    using it here would make a genuine anonymous headhunter lead look like
+    missing data, when it's really just a lead whose company name isn't
+    known yet."""
     company = record.get("company")
     if company:
         return company
@@ -228,10 +230,14 @@ def _card_details_dialog(index: int) -> None:
             key=f"details_source_{index}",
         )
     with recruiter_col:
+        # Hidden (not cleared) once source isn't Headhunter: the field being
+        # off-screen is just "not this application's channel right now", not
+        # a request to forget who the recruiter was - switching source back
+        # to Headhunter later should still find the name on record.
         recruiter = (
             st.text_input("Recruiter / agency", value=record.get("recruiter", ""), key=f"details_recruiter_{index}")
             if source == storage.APPLICATION_SOURCE_HEADHUNTER
-            else ""
+            else record.get("recruiter", "")
         )
     notes = st.text_area("Notes", value=record.get("notes", ""), key=f"details_notes_{index}", height=100)
     description = st.text_area(
@@ -356,19 +362,25 @@ def render(
                     with st.container(key=f"jh-click-{i}"):
                         st.markdown(
                             layout.company_mark(record.get("company") or record.get("recruiter") or "")
-                            + f'<span style="font-weight:700;">{display_company(record)}</span>',
+                            + f'<span style="font-weight:700;">{html.escape(display_company(record))}</span>',
                             unsafe_allow_html=True,
                         )
                         if record.get("title"):
                             st.markdown(f'<div class="jh-clamp-2">{record["title"]}</div>', unsafe_allow_html=True)
-                        # Only shown when a company is on record - with no
-                        # company, display_company() above has already
-                        # named the recruiter in the headline itself, and
-                        # repeating "via <recruiter>" right under it would
-                        # just be noise.
+                        # Skipped only when display_company() above has
+                        # already named the recruiter in the headline itself
+                        # (no company, but a recruiter on record) - repeating
+                        # "via <recruiter>" right under it would just be
+                        # noise. Any other Headhunter lead (company known,
+                        # or neither company nor recruiter known yet) still
+                        # gets this caption, so the source is never silently
+                        # dropped.
                         source_bit = None
-                        if record.get("company") and record.get("source") == storage.APPLICATION_SOURCE_HEADHUNTER:
-                            source_bit = f"via {record['recruiter']}" if record.get("recruiter") else "via headhunter"
+                        if record.get("source") == storage.APPLICATION_SOURCE_HEADHUNTER:
+                            if not (record.get("recruiter") and not record.get("company")):
+                                source_bit = (
+                                    f"via {record['recruiter']}" if record.get("recruiter") else "via headhunter"
+                                )
                         elif record.get("company") and record.get("source"):
                             source_bit = record["source"]
                         meta_bits = [b for b in [record.get("location"), record.get("date_applied"), source_bit] if b]

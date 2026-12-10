@@ -6,6 +6,7 @@ unmodified/near-unmodified so their existing tests keep targeting them
 directly - this module only adds the toolbar, the quick "Add application"
 dialog, and the compact Completed list."""
 
+import html
 from datetime import date
 
 import streamlit as st
@@ -166,8 +167,8 @@ def _render_completed() -> None:
             with cols[0]:
                 st.markdown(
                     layout.company_mark(r.get("company") or r.get("recruiter") or "")
-                    + f'<span style="font-weight:700;">{board_view.display_company(r)}</span>'
-                    + f" - {r.get('title') or 'Untitled'}",
+                    + f'<span style="font-weight:700;">{html.escape(board_view.display_company(r))}</span>'
+                    + f" - {html.escape(r.get('title') or 'Untitled')}",
                     unsafe_allow_html=True,
                 )
             with cols[1]:
@@ -192,6 +193,11 @@ def render() -> None:
         primary_label="Add application",
         primary_key="add_application_btn",
     ):
+        # A stage the user touched in a dialog they then dismissed (no add)
+        # must not suppress the Headhunter auto-bump the next time they open
+        # this dialog fresh - only a touch *within* the dialog that leads to
+        # an actual add should stick (see _mark_add_app_stage_touched).
+        st.session_state.pop("add_app_status_touched", None)
         _add_application_dialog()
 
     active_applied = storage.load_applied()

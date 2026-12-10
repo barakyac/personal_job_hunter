@@ -33,6 +33,31 @@ def test_save_changes_roundtrips_existing_records_unchanged():
     assert records[0]["status"] == "Applied"
 
 
+def test_save_changes_keeps_a_headhunter_lead_with_no_company():
+    # Regression: from_dataframe's required-column drop used to silently
+    # delete any applied record with a blank company, including a
+    # recruiter-only headhunter lead - even with no edits made, just
+    # clicking "Save changes" wiped it out.
+    storage.save_applied(
+        [
+            {
+                "company": "",
+                "title": "Backend",
+                "status": "First Call",
+                "source": storage.APPLICATION_SOURCE_HEADHUNTER,
+                "recruiter": "Jane Doe",
+            }
+        ]
+    )
+
+    at = AppTest.from_function(_render_applied).run()
+    at.button(key="save_applied_btn").click().run()
+
+    assert not at.exception
+    [record] = storage.load_applied()
+    assert record["recruiter"] == "Jane Doe"
+
+
 def test_save_changes_preserves_fit_detail_fields():
     # Regression guard: a field left out of storage.APPLIED_COLUMNS would be
     # silently dropped by the to_dataframe/from_dataframe round-trip the

@@ -209,6 +209,20 @@ def test_from_dataframe_drops_rows_missing_required_col():
     assert out[0]["company"] == "Acme"
 
 
+def test_from_dataframe_alt_col_keeps_a_row_missing_required_col():
+    # A headhunter lead with no company yet is identified by recruiter
+    # instead - it must survive a save, not be silently dropped like a
+    # genuinely blank/incomplete row would be.
+    records = [
+        {"company": "", "recruiter": "Jane Doe", "title": "Backend"},
+        {"company": "", "recruiter": "", "title": "No identity at all"},
+        {"company": "Acme", "recruiter": "", "title": "X"},
+    ]
+    df = storage.to_dataframe(records, storage.APPLIED_COLUMNS, date_cols=["date_saved", "date_applied"])
+    out = storage.from_dataframe(df, date_cols=["date_saved", "date_applied"], alt_col="recruiter")
+    assert {r["title"] for r in out} == {"Backend", "X"}
+
+
 def test_to_dataframe_text_column_missing_everywhere_stays_string_dtype():
     # Regression: a record added without a "fit_notes" key at all (e.g. via
     # the paste-to-create flow) used to leave that whole column NaN/float64,

@@ -65,6 +65,22 @@ def test_a_manually_chosen_stage_is_not_overridden_by_picking_headhunter():
     assert at.selectbox(key="add_app_status").value == "Interview"
 
 
+def test_reopening_add_application_dialog_resets_a_stale_touched_flag():
+    # Regression: add_app_status_touched only used to clear after a
+    # successful add - a dialog opened, Stage touched, then dismissed
+    # without adding left it set, so Headhunter's auto-bump silently
+    # stopped firing on every later open until an application was finally
+    # added.
+    at = AppTest.from_function(_render_applications).run()
+    at.session_state["add_app_status_touched"] = True
+
+    at.button(key="add_application_btn").click().run()
+    at.selectbox(key="add_app_source").select(storage.APPLICATION_SOURCE_HEADHUNTER).run()
+
+    assert not at.exception
+    assert at.selectbox(key="add_app_status").value == "First Call"
+
+
 def test_create_application_accepts_a_headhunter_lead_with_no_company():
     from datetime import date
 
@@ -144,6 +160,25 @@ def test_completed_tab_shows_outcome_filters_with_counts():
     assert any("Globex" in m.value for m in at.markdown)
     assert not any("Initech" in m.value for m in at.markdown)
     assert any("From: Interview" in c.value for c in at.caption)
+
+
+def test_completed_tab_shows_a_headhunter_lead_with_no_company():
+    storage.save_applied(
+        [
+            {
+                "title": "Backend",
+                "status": "Rejected",
+                "source": storage.APPLICATION_SOURCE_HEADHUNTER,
+                "recruiter": "Jane Doe",
+            }
+        ]
+    )
+
+    at = AppTest.from_function(_render_applications).run()
+    at = at.segmented_control(key="applications_status_tab").set_value("Completed").run()
+
+    assert not at.exception
+    assert any("Headhunter lead via Jane Doe" in m.value for m in at.markdown)
 
 
 def test_completed_tab_offers_filter_narrows_the_list():

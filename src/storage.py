@@ -115,7 +115,7 @@ SAVED_COLUMNS = [
 ]
 # How this application came about - the user's own channel into the role
 # (who they talked to), set manually when adding or editing an application.
-# Distinct from MATCH_SOURCE_* above, which track how Matching Jobs
+# Distinct from MATCH_SOURCE_* below, which track how Matching Jobs
 # *discovered* a candidate posting automatically; nothing here is ever
 # inferred the way those are - an unspecified source stays "" (see
 # JobValidator.build_applied_record), never guessed as "Direct".
@@ -456,9 +456,21 @@ def to_dataframe(records: list[dict], columns: list[str], date_cols: list[str]) 
     return df
 
 
-def from_dataframe(df: pd.DataFrame, date_cols: list[str], required_col: str = "company") -> list[dict]:
-    df = df.dropna(subset=[required_col])
-    df = df[df[required_col].astype(str).str.strip() != ""]
+def from_dataframe(
+    df: pd.DataFrame, date_cols: list[str], required_col: str = "company", alt_col: str | None = None
+) -> list[dict]:
+    """A row with required_col blank is dropped as incomplete - unless
+    alt_col names another column that identifies the row just as well (e.g.
+    "recruiter" for a headhunter lead whose company isn't known yet), in
+    which case either one being non-blank is enough to keep the row."""
+
+    def _non_blank(series: pd.Series) -> pd.Series:
+        return series.fillna("").astype(str).str.strip() != ""
+
+    keep = _non_blank(df[required_col])
+    if alt_col and alt_col in df.columns:
+        keep = keep | _non_blank(df[alt_col])
+    df = df[keep]
     records = df.to_dict(orient="records")
     for record in records:
         for col in date_cols:
