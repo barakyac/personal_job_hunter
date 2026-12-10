@@ -77,20 +77,19 @@ def _sync_add_app_stage_for_source() -> None:
     untouched (see _mark_add_app_stage_touched): switching source away from
     Headhunter again never reverts it, and a stage the user picked
     themselves is never overwritten."""
-    if (
-        st.session_state.get("add_app_source") == storage.APPLICATION_SOURCE_HEADHUNTER
-        and not st.session_state.get("add_app_status_touched")
+    if st.session_state.get("add_app_source") == storage.APPLICATION_SOURCE_HEADHUNTER and not st.session_state.get(
+        "add_app_status_touched"
     ):
         st.session_state["add_app_status"] = "First Call"
 
 
 @st.dialog("Add application")
 def _add_application_dialog() -> None:
-    company = st.text_input(
-        "Company (leave blank only if a recruiter hasn't named it yet)", key="add_app_company"
-    )
+    company = st.text_input("Company (leave blank only if a recruiter hasn't named it yet)", key="add_app_company")
     title = st.text_input("Title", key="add_app_title")
-    link = st.text_input("Posting link (optional - leave blank if there isn't one, e.g. a headhunter lead)", key="add_app_link")
+    link = st.text_input(
+        "Posting link (optional - leave blank if there isn't one, e.g. a headhunter lead)", key="add_app_link"
+    )
     location = st.text_input("Location", key="add_app_location")
     date_applied = st.date_input("Date applied", value=date.today(), key="add_app_date")
     status = st.selectbox(

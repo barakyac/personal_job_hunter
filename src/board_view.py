@@ -368,14 +368,10 @@ def render(
                         # just be noise.
                         source_bit = None
                         if record.get("company") and record.get("source") == storage.APPLICATION_SOURCE_HEADHUNTER:
-                            source_bit = (
-                                f"via {record['recruiter']}" if record.get("recruiter") else "via headhunter"
-                            )
+                            source_bit = f"via {record['recruiter']}" if record.get("recruiter") else "via headhunter"
                         elif record.get("company") and record.get("source"):
                             source_bit = record["source"]
-                        meta_bits = [
-                            b for b in [record.get("location"), record.get("date_applied"), source_bit] if b
-                        ]
+                        meta_bits = [b for b in [record.get("location"), record.get("date_applied"), source_bit] if b]
                         if meta_bits:
                             st.caption(" · ".join(meta_bits))
                         if stage == "Rejected" and record.get("rejected_from_stage"):
