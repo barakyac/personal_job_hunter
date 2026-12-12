@@ -1,3 +1,4 @@
+import math
 import os
 
 import openai
@@ -56,4 +57,17 @@ def embed(texts: list[str], model: str = DEFAULT_EMBEDDING_MODEL, timeout: float
         raise OpenAIError(
             f"OpenAI returned {len(items)} embeddings for {len(texts)} inputs using model {model!r}."
         )
-    return [item.embedding for item in items]
+    vectors = [item.embedding for item in items]
+    for vector in vectors:
+        # An empty, non-numeric, or non-finite vector is a malformed response,
+        # not a usable embedding - validating it here (the one place every
+        # caller's vector comes from) means a corrupted response is reported
+        # as this one OpenAIError instead of silently cached or crashing a
+        # cosine-similarity calculation deep inside some later caller.
+        if not isinstance(vector, list) or not vector or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in vector
+        ):
+            raise OpenAIError(
+                f"OpenAI returned an empty or non-numeric embedding vector for model {model!r}: {vector!r}"
+            )
+    return vectors

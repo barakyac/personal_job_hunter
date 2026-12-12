@@ -106,6 +106,54 @@ def test_analyze_with_posting_text_keeps_the_model_facing_preamble_out_of_the_st
     assert result["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"
 
 
+def test_analyze_with_posting_text_uses_fetched_posting_text_for_similarity_lookup_when_no_description(
+    monkeypatch,
+):
+    # Regression guard: embedding_text.prepare_text() only ever reads a
+    # record's own "description" field. A link-only job (no description
+    # stored) used to pass the bare job dict straight through, so
+    # find_similar() always saw no usable text and never surfaced any
+    # similar past applications - even though the posting text fetched for
+    # scoring is sitting right there in `posting_text`.
+    captured = {}
+
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        return {"score": 8, "notes": "Strong match."}
+
+    def fake_find_similar(job, **kwargs):
+        captured["description"] = job.get("description")
+        return []
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+    monkeypatch.setattr(reference_job_similarity, "find_similar", fake_find_similar)
+
+    fit_analysis.analyze_with_posting_text(
+        "resume", {"company": "Acme", "link": "https://example.com/job/1"}, "Freshly fetched posting text"
+    )
+
+    assert captured["description"] == "Freshly fetched posting text"
+
+
+def test_analyze_with_posting_text_prefers_a_stored_description_over_fetched_posting_text(monkeypatch):
+    captured = {}
+
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        return {"score": 8, "notes": "Strong match."}
+
+    def fake_find_similar(job, **kwargs):
+        captured["description"] = job.get("description")
+        return []
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+    monkeypatch.setattr(reference_job_similarity, "find_similar", fake_find_similar)
+
+    fit_analysis.analyze_with_posting_text(
+        "resume", {"company": "Acme", "description": "Stored description"}, "Freshly fetched posting text"
+    )
+
+    assert captured["description"] == "Stored description"
+
+
 def test_analyze_with_posting_text_leaves_similar_jobs_empty_when_none_are_found(monkeypatch):
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         assert "SIMILAR PAST APPLICATIONS" not in user

@@ -1,4 +1,5 @@
 import json
+import math
 
 import requests
 
@@ -92,9 +93,18 @@ def embed(texts: list[str], model: str = DEFAULT_EMBEDDING_MODEL, timeout: int =
     here covers a whole batch - no need to loop per text."""
     try:
         resp = requests.post(EMBED_URL, json={"model": model, "input": texts}, timeout=timeout)
-        resp.raise_for_status()
     except requests.RequestException as exc:
         raise OllamaError(f"Could not reach Ollama at {EMBED_URL} (is `ollama serve` running?): {exc}") from exc
+    try:
+        resp.raise_for_status()
+    except requests.HTTPError as exc:
+        # A non-2xx status here (most often 404) means the server answered
+        # but doesn't have `model` pulled - not that `ollama serve` isn't
+        # running, so that message would point the user at the wrong fix.
+        raise OllamaError(
+            f"Ollama rejected the embedding request for model {model!r} (is it pulled? "
+            f"`ollama pull {model}`): {exc}"
+        ) from exc
 
     body = resp.json()
     embeddings = body.get("embeddings")
@@ -103,4 +113,16 @@ def embed(texts: list[str], model: str = DEFAULT_EMBEDDING_MODEL, timeout: int =
             f"Ollama returned an unexpected embeddings response for model {model!r} "
             f"(expected {len(texts)} vectors): {body!r}"
         )
+    for vector in embeddings:
+        # An empty, non-numeric, or non-finite vector is a malformed response,
+        # not a usable embedding - validating it here (the one place every
+        # caller's vector comes from) means a corrupted response is reported
+        # as this one OllamaError instead of silently cached or crashing a
+        # cosine-similarity calculation deep inside some later caller.
+        if not isinstance(vector, list) or not vector or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in vector
+        ):
+            raise OllamaError(
+                f"Ollama returned an empty or non-numeric embedding vector for model {model!r}: {vector!r}"
+            )
     return embeddings

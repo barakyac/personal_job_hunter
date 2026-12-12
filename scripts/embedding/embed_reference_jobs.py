@@ -51,6 +51,9 @@ def _print_backfill(report: dict) -> None:
     print(f"Ambiguous: {len(report['ambiguous'])}")
     print(f"Missing/insufficient description: {len(report['missing_description'])}")
     print(f"Already cached: {len(report['cached'])}")
+    print(f"Pruned (no longer match a current applied position): {len(report['pruned'])}")
+    for label in report["pruned"]:
+        print(f"  - {label}")
     print(f"Newly embedded: {len(report['newly_embedded'])}")
     for label in report["newly_embedded"]:
         print(f"  - {label}")

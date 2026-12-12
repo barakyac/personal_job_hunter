@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Dry run: re-scores every saved/applied position that already has a
-fit_score, using the current fit_analysis.analyze() (now RAG-aware - see
-src/reference_job_similarity.py), and prints the old score next to the
-freshly computed one. Writes nothing back to saved_positions.json or
+fit_score, using fit_analysis.analyze() - which folds in similar past
+applications for calibration, see src/reference_job_similarity.py - and
+prints the old score next to the freshly computed one. Writes nothing
+back to saved_positions.json or
 applied_positions.json - this is for comparing the effect of the
 similar-past-applications context against what's already stored, not for
 re-scoring for real (use scripts/analyze_fit_ollama.py for that).

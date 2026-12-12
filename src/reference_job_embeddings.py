@@ -134,7 +134,16 @@ def backfill(provider: str = "ollama", model: str | None = None, batch_size: int
     the provider's embed(). Saves after every successful batch so a crash
     mid-run loses nothing already completed; re-running backfill() later
     naturally resumes, since an already-embedded job is cached and skipped.
-    One batch's failure (after retries) never aborts the rest of the run."""
+    One batch's failure (after retries) never aborts the rest of the run.
+
+    Also prunes any cached entry (any provider/model) whose job_key no
+    longer matches a current Applied Position before embedding anything
+    new - job_key() prefers a record's link once it has one, so adding a
+    link, editing company/title, or deleting the application later all
+    leave the old entry behind under a key nothing points to anymore.
+    Left in place, find_similar() could return the same past application
+    twice (once under its live key, once stale as "unknown outcome"),
+    taking a real top-k slot instead of a distinct example."""
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown embedding provider {provider!r}; choose one of {list(PROVIDERS)}")
 
@@ -148,7 +157,14 @@ def backfill(provider: str = "ollama", model: str | None = None, batch_size: int
     report["newly_embedded"] = []
     report["failed"] = []
 
+    valid_keys = {job_key(r) for r in storage.load_applied()}
     embeddings = storage.load_reference_embeddings()
+    orphaned = [e for e in embeddings if e.get("job_key") not in valid_keys]
+    embeddings = [e for e in embeddings if e.get("job_key") in valid_keys]
+    report["pruned"] = [f"{e.get('company', '')} - {e.get('title', '') or '(no title)'}" for e in orphaned]
+    if orphaned:
+        storage.save_reference_embeddings(embeddings)
+
     embeddings_by_key = {
         _cache_key(e.get("job_key"), e.get("provider"), e.get("model")): i for i, e in enumerate(embeddings)
     }

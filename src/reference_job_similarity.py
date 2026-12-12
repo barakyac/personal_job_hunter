@@ -25,13 +25,27 @@ DEFAULT_TOP_K = 3
 DEFAULT_MIN_SIMILARITY = 0.75
 
 
+def _is_valid_vector(vector) -> bool:
+    """True for a non-empty list of finite numbers - the shape every real
+    embedding vector has. find_similar() uses this to skip a missing,
+    malformed or wrong-dimension cache entry explicitly rather than let it
+    silently score 0.0 via _cosine_similarity, indistinguishable from a
+    legitimately unrelated job."""
+    return isinstance(vector, list) and bool(vector) and all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in vector
+    )
+
+
+def _vector_norm(vector: list[float]) -> float:
+    return math.sqrt(sum(v * v for v in vector))
+
+
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Assumes `a` and `b` are both valid, same-length, non-zero vectors -
+    find_similar() is this function's only caller and already guarantees
+    that (via _is_valid_vector and _vector_norm) before calling it."""
     dot = sum(x * y for x, y in zip(a, b))
-    norm_a = math.sqrt(sum(x * x for x in a))
-    norm_b = math.sqrt(sum(y * y for y in b))
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return dot / (norm_a * norm_b)
+    return dot / (_vector_norm(a) * _vector_norm(b))
 
 
 def _outcome_label(applied_record: dict) -> str:
@@ -55,13 +69,15 @@ def find_similar(
     Never returns `record` itself - matched by job_key, and also by
     company+title identity so a stale cache entry from before `record` had
     a link doesn't match as a "similar" job to its own newer self - and
-    never compares
-    against an embedding stored under a different provider/model than the
-    one requested - cosine similarity across different embedding spaces
-    isn't meaningful. Raises the provider's own error type (e.g.
-    OllamaError) if the embedding call itself fails, or RuntimeError if the
-    embeddings/applied cache files are corrupted - callers decide whether
-    that should block scoring or just mean no examples this time.
+    never compares against an embedding stored under a different
+    provider/model than the one requested - cosine similarity across
+    different embedding spaces isn't meaningful. Raises the provider's own
+    error type (e.g. OllamaError) if the embedding call itself fails, or
+    RuntimeError if the
+    embeddings/applied cache files are corrupted, or if the provider
+    returned an empty/zero-vector embedding for `record` itself - callers
+    decide whether that should block scoring or just mean no examples this
+    time.
     """
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown embedding provider {provider!r}; choose one of {list(PROVIDERS)}")
@@ -85,29 +101,46 @@ def find_similar(
     # the link once there is one), which otherwise leaves a stale entry
     # under its old key free to match as a "similar" job to its own newer
     # self - see embed_reference_jobs backfill() for where that stale
-    # entry comes from.
+    # entry comes from. But only as a fallback when at least one side has
+    # no link to go by, same rule JobIdentityMatcher.find_tracked() already
+    # applies - two postings that both carry a real, different link are two
+    # distinct jobs however alike their company+title look (one company can
+    # have several open roles with the same title), and should still be
+    # allowed to match.
     exclude_identity = _identity.identity_key(record)
+    record_link = _identity.canonicalize_link(record.get("link", ""))
     embed_fn = PROVIDERS[provider]["embed"]
     query_vector = embed_fn([text], model=resolved_model)[0]
+    if not _is_valid_vector(query_vector) or _vector_norm(query_vector) == 0:
+        # The provider returning this for the job actually being scored is a
+        # response problem, not "no similar jobs" - raising instead of
+        # quietly returning [] keeps the two cases distinguishable (callers
+        # already treat a raised error here as a lookup failure, not as
+        # "nothing similar").
+        raise RuntimeError(
+            f"{provider} returned an empty or zero-vector embedding for the job being scored."
+        )
 
     applied_by_key = {job_key(r): r for r in storage.load_applied()}
 
     scored = []
     for entry in candidates:
-        key = entry.get("job_key")
+        key = entry.get("job_key") or ""
         if key == exclude_key:
             continue
-        if _identity.identity_key({"company": entry.get("company", ""), "title": entry.get("title", "")}) == (
-            exclude_identity
-        ):
+        entry_is_link_based = key.startswith(("http://", "https://"))
+        if (not record_link or not entry_is_link_based) and _identity.identity_key(
+            {"company": entry.get("company", ""), "title": entry.get("title", "")}
+        ) == exclude_identity:
             continue
-        vector = entry.get("vector") or []
-        if not vector:
-            # A missing/empty vector is a corrupted cache entry, not a
-            # legitimately unrelated job - _cosine_similarity would score
-            # it 0.0 and it would then be filtered out below exactly like
-            # an unrelated job, silently hiding the corruption. Skip it
-            # explicitly instead so the two cases stay distinguishable.
+        vector = entry.get("vector")
+        if not _is_valid_vector(vector) or len(vector) != len(query_vector) or _vector_norm(vector) == 0:
+            # A missing, malformed, wrong-dimension, or all-zero vector is a
+            # corrupted cache entry, not a legitimately unrelated job -
+            # _cosine_similarity would otherwise score it 0.0 and it would
+            # then be filtered out below exactly like an unrelated job,
+            # silently hiding the corruption. Skip it explicitly instead so
+            # the two cases stay distinguishable.
             continue
         similarity = _cosine_similarity(query_vector, vector)
         if similarity < min_similarity:

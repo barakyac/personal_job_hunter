@@ -42,6 +42,17 @@ def test_job_key_distinguishes_different_links_even_with_same_company_and_title(
     assert rje.job_key(a) != rje.job_key(b)
 
 
+# --- provider validation --------------------------------------------------
+
+def test_backfill_rejects_an_unknown_provider():
+    try:
+        rje.backfill(provider="not-a-real-provider")
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+
+
 # --- preview -------------------------------------------------------------
 
 def test_preview_buckets_applications_by_eligibility():
@@ -251,6 +262,82 @@ def test_backfill_saves_after_every_batch_not_only_at_the_end(monkeypatch):
     rje.backfill(provider="ollama", batch_size=1)
 
     assert save_call_count["n"] == 2  # one save per batch, not one at the very end
+
+
+# --- backfill: pruning stale entries ------------------------------------
+
+def test_backfill_prunes_an_entry_whose_job_key_no_longer_matches_any_applied_record(monkeypatch):
+    # Regression guard: job_key() prefers a record's link once it has one,
+    # so adding a link to an applied record (or deleting it outright) left
+    # the old entry behind under a key nothing points to anymore - and
+    # find_similar() would return it as a stale "unknown outcome" duplicate.
+    stale = _applied(company="Gone Co", status="Interview", link="")
+    storage.save_applied([stale])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 2.0, 3.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_embed)
+    rje.backfill(provider="ollama")
+    assert len(storage.load_reference_embeddings()) == 1
+
+    # The applied record is gone (e.g. deleted) by the next run.
+    storage.save_applied([])
+
+    report = rje.backfill(provider="ollama")
+
+    assert any("Gone Co" in label for label in report["pruned"])
+    assert storage.load_reference_embeddings() == []
+
+
+def test_backfill_prunes_a_stale_entry_left_behind_when_a_link_is_added(monkeypatch):
+    before_link = _applied(company="Linked Co", status="Interview", link="")
+    storage.save_applied([before_link])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 2.0, 3.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_embed)
+    rje.backfill(provider="ollama")
+
+    after_link = _applied(
+        company="Linked Co", status="Interview", link="https://www.linkedin.com/jobs/view/999/"
+    )
+    storage.save_applied([after_link])
+
+    report = rje.backfill(provider="ollama")
+
+    stored = storage.load_reference_embeddings()
+    assert len(stored) == 1  # the stale company||title entry was dropped, not kept alongside the new one
+    assert stored[0]["job_key"] == rje.job_key(after_link)
+    assert any("Linked Co" in label for label in report["pruned"])
+
+
+def test_backfill_prunes_orphaned_entries_across_every_provider_not_just_the_one_running(monkeypatch):
+    from src import openai_client
+
+    stale = _applied(company="Multi Co", status="Interview", link="")
+    storage.save_applied([stale])
+
+    def fake_ollama_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 2.0, 3.0] for _ in texts]
+
+    def fake_openai_embed(texts, model=openai_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[9.0, 8.0, 7.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_ollama_embed)
+    monkeypatch.setattr(openai_client, "embed", fake_openai_embed)
+    monkeypatch.setitem(rje.PROVIDERS["openai"], "embed", fake_openai_embed)
+
+    rje.backfill(provider="ollama")
+    rje.backfill(provider="openai")
+    assert len(storage.load_reference_embeddings()) == 2
+
+    storage.save_applied([])  # both entries are now orphaned
+
+    rje.backfill(provider="ollama")
+
+    assert storage.load_reference_embeddings() == []
 
 
 # --- backfill: partial failure / retries --------------------------------

@@ -518,6 +518,7 @@ def test_candidate_with_only_a_company_is_invalid():
 def test_save_to_saved_jobs_copies_and_marks_saved():
     job_matching.add_candidates(
         [_job(fit_score=8, fit_notes="good", fit_similar_jobs="- Foo Co - Engineer: Interview (similarity 0.90)",
+              fit_similar_jobs_error="a transient lookup failure, not meant to persist",
               source_detail="LinkedIn: picks", posting_status=storage.POSTING_STATUS_OPEN)],
         storage.MATCH_SOURCE_LINKEDIN,
     )
@@ -528,6 +529,11 @@ def test_save_to_saved_jobs_copies_and_marks_saved():
     assert saved["description"] == "Python, Azure, distributed systems"
     assert saved["fit_score"] == 8
     assert saved["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"
+    # storage.FIT_DETAIL_COLUMNS deliberately excludes fit_similar_jobs_error
+    # from what's ever copied/rendered - it's a transient lookup-failure
+    # message, not a durable fact about the job, and must never follow it
+    # from bucket to bucket.
+    assert "fit_similar_jobs_error" not in saved
     assert saved["posting_status"] == storage.POSTING_STATUS_OPEN
     assert "LinkedIn: picks" in saved["notes"]
     assert storage.load_matched()[0]["match_status"] == storage.MATCH_STATUS_SAVED
@@ -561,6 +567,7 @@ def test_save_to_saved_jobs_forced_refuses_an_already_saved_job_too():
 def test_apply_to_applied_jobs_copies_and_marks_applied():
     job_matching.add_candidates(
         [_job(fit_score=8, fit_notes="good", fit_similar_jobs="- Foo Co - Engineer: Interview (similarity 0.90)",
+              fit_similar_jobs_error="a transient lookup failure, not meant to persist",
               source_detail="LinkedIn: picks")],
         "src",
     )
@@ -571,6 +578,8 @@ def test_apply_to_applied_jobs_copies_and_marks_applied():
     assert applied["description"] == "Python, Azure, distributed systems"
     assert applied["fit_score"] == 8
     assert applied["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"
+    # Same exclusion as save_to_saved_jobs - see the comment there.
+    assert "fit_similar_jobs_error" not in applied
     assert applied["status"] == "Applied"
     assert applied["date_applied"]
     assert "LinkedIn: picks" in applied["notes"]

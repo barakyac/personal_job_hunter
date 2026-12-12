@@ -252,6 +252,25 @@ def test_embed_wraps_generic_api_status_error(monkeypatch):
         openai_client.embed(["job one"])
 
 
+@pytest.mark.parametrize(
+    "vectors",
+    [
+        [[]],
+        [["not", "numeric"]],
+        [[0.1, float("nan")]],
+        [[0.1, float("inf")]],
+    ],
+)
+def test_embed_raises_on_an_empty_or_malformed_vector(monkeypatch, vectors):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        openai_client.openai, "OpenAI", _fake_openai_embedding_factory(_EmbeddingsResponse(vectors))
+    )
+
+    with pytest.raises(openai_client.OpenAIError, match="empty or non-numeric"):
+        openai_client.embed(["job one"])
+
+
 def test_embed_wraps_connection_error(monkeypatch):
     import openai as openai_sdk
 

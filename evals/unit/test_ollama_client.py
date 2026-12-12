@@ -230,3 +230,36 @@ def test_embed_raises_ollama_error_when_embeddings_key_is_missing(monkeypatch):
 
     with pytest.raises(ollama_client.OllamaError, match="unexpected embeddings response"):
         ollama_client.embed(["job one"])
+
+
+def test_embed_raises_ollama_error_on_a_model_not_pulled_http_status(monkeypatch):
+    # A non-2xx status means the server answered but doesn't have the model
+    # pulled - the message must point at that, not at "is ollama serve running?"
+    # which would send the user chasing the wrong problem.
+    def fake_post(url, json, timeout):
+        return FakeEmbedResponse({}, status_code=404)
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    with pytest.raises(ollama_client.OllamaError, match="is it pulled"):
+        ollama_client.embed(["job one"])
+
+
+@pytest.mark.parametrize(
+    "embeddings",
+    [
+        [[]],
+        [["not", "numeric"]],
+        [[0.1, float("nan")]],
+        [[0.1, float("inf")]],
+        ["not-a-vector"],
+    ],
+)
+def test_embed_raises_ollama_error_on_an_empty_or_malformed_vector(monkeypatch, embeddings):
+    def fake_post(url, json, timeout):
+        return FakeEmbedResponse({"embeddings": embeddings})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    with pytest.raises(ollama_client.OllamaError, match="empty or non-numeric"):
+        ollama_client.embed(["job one"])

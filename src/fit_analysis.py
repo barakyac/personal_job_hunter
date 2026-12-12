@@ -28,7 +28,7 @@ def fetch_posting_text(link: str, timeout: int = 10) -> str:
     return text[:6000]
 
 
-def _similar_jobs_section(job: dict) -> tuple[str, str, str]:
+def _similar_jobs_section(job: dict, posting_text: str = "") -> tuple[str, str, str]:
     """Looks up past reference jobs (src/reference_job_similarity.py) similar
     to `job`, for scoring calibration only. Returns (prompt_text, display_text,
     error) - two different renderings of the same bullets, because
@@ -38,9 +38,17 @@ def _similar_jobs_section(job: dict) -> tuple[str, str, str]:
     a corrupted embeddings/applied cache file never blocks scoring: it's
     reported back via `error` instead of raising, so one down provider or
     one damaged cache degrades this one extra signal rather than the whole
-    fit score."""
+    fit score.
+
+    `posting_text` is the same text already fetched for scoring (e.g. by
+    fetch_posting_text(), or supplied by the caller for a site a plain GET
+    can't reach) - embedding_text.prepare_text() only ever reads `job`'s own
+    `description` field, so a link-only job with no description would
+    otherwise never get similar-job context even though the posting text
+    fetched for scoring is sitting right there."""
+    lookup_job = job if job.get("description") else {**job, "description": posting_text}
     try:
-        similar = reference_job_similarity.find_similar(job)
+        similar = reference_job_similarity.find_similar(lookup_job)
     except (ollama_client.OllamaError, openai_client.OpenAIError, RuntimeError) as exc:
         return "", "", str(exc)
 
@@ -139,8 +147,11 @@ def analyze_with_posting_text(
     resume_text: str, job: dict, posting_text: str, model: str = ollama_client.DEFAULT_MODEL
 ) -> dict:
     """Score a job given posting text that's already been fetched (e.g. by the agent
-    via WebFetch, for sites a plain GET request can't reach)."""
-    similar_jobs_prompt_text, similar_jobs_display_text, similar_jobs_error = _similar_jobs_section(job)
+    via WebFetch, for sites a plain GET request can't reach). Also looks up similar
+    past applications for scoring calibration - see _similar_jobs_section()."""
+    similar_jobs_prompt_text, similar_jobs_display_text, similar_jobs_error = _similar_jobs_section(
+        job, posting_text
+    )
     prompt = build_prompt(resume_text, job, posting_text, similar_jobs_prompt_text)
     result = ollama_client.chat_json(SYSTEM_PROMPT, prompt, model=model)
     score = result.get("score")

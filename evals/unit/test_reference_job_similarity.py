@@ -106,6 +106,88 @@ def test_find_similar_skips_a_candidate_with_a_missing_or_empty_vector(monkeypat
     assert rjs.find_similar(_applied(company="Acme"), min_similarity=0.75) == []
 
 
+def test_find_similar_skips_a_candidate_with_an_all_zero_vector(monkeypatch):
+    # An all-zero vector is non-empty (passes the missing/empty check) but
+    # has no meaningful direction - _cosine_similarity's own zero-norm guard
+    # would otherwise score it 0.0 and filter it out exactly like a
+    # genuinely unrelated job, the same ambiguity the missing-vector guard
+    # above exists to avoid. Treat it as corrupted too, skipped explicitly.
+    corrupted = _cached_entry(_applied(company="Initech", title="Payments Engineer"), [1.0, 0.0])
+    corrupted["vector"] = [0.0, 0.0]
+    storage.save_reference_embeddings([corrupted])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    assert rjs.find_similar(_applied(company="Acme"), min_similarity=0.75) == []
+
+
+def test_find_similar_skips_a_candidate_with_a_non_numeric_or_wrong_dimension_vector(monkeypatch):
+    bad_type = _cached_entry(_applied(company="Initech", title="Payments Engineer"), [1.0, 0.0])
+    bad_type["vector"] = "not-a-vector"
+    wrong_dim = _cached_entry(_applied(company="Globex", title="Frontend Designer"), [1.0, 0.0])
+    wrong_dim["vector"] = [1.0, 0.0, 0.0]
+    storage.save_reference_embeddings([bad_type, wrong_dim])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    assert rjs.find_similar(_applied(company="Acme"), min_similarity=0.75) == []
+
+
+def test_find_similar_raises_when_the_provider_returns_a_zero_vector_for_the_query_job(monkeypatch):
+    # An empty/zero-vector embedding for the job actually being scored is a
+    # provider/response problem, not "no similar jobs" - it must be surfaced
+    # as an error instead of silently returning [] like a genuine no-match.
+    storage.save_reference_embeddings([_cached_entry(_applied(company="Initech"), [1.0, 0.0])])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[0.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    try:
+        rjs.find_similar(_applied(company="Acme"), min_similarity=0.75)
+        raised = False
+    except RuntimeError:
+        raised = True
+    assert raised
+
+
+def test_find_similar_does_not_exclude_a_different_job_sharing_company_and_title_when_both_have_links(
+    monkeypatch,
+):
+    # JobIdentityMatcher.find_tracked()'s own rule: company+title identity is
+    # only a fallback for when at least one side has no link. Two postings
+    # that both carry a real, different link are two distinct jobs, however
+    # alike their company+title look (one company can open the same title
+    # more than once) - the identity exclusion must not drop this match.
+    earlier = _applied(
+        company="Acme", title="Backend Engineer", status="Interview",
+        link="https://www.linkedin.com/jobs/view/111/",
+    )
+    storage.save_applied([earlier])
+    storage.save_reference_embeddings([_cached_entry(earlier, [1.0, 0.0])])
+
+    new_job = _applied(
+        company="Acme", title="Backend Engineer", link="https://www.linkedin.com/jobs/view/222/",
+    )
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    results = rjs.find_similar(new_job, min_similarity=0.75)
+
+    assert len(results) == 1
+    assert results[0]["company"] == "Acme"
+
+
 def test_find_similar_filters_out_candidates_below_the_similarity_threshold(monkeypatch):
     unrelated = _applied(company="Globex", title="Frontend Designer", description=_OTHER_DESCRIPTION)
     storage.save_reference_embeddings([_cached_entry(unrelated, [0.0, 1.0])])
