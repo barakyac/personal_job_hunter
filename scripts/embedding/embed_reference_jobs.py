@@ -83,11 +83,9 @@ def main(argv: list[str] | None = None) -> dict:
         print("Setup problem: OPENAI_API_KEY is not set. Set it, or use --provider ollama.", file=sys.stderr)
         sys.exit(1)
 
-    try:
-        report = rje.backfill(provider=args.provider, model=args.model, batch_size=args.batch_size)
-    except rje.PROVIDERS[args.provider]["error"] as exc:
-        print(f"Setup problem with provider {args.provider!r}: {exc}", file=sys.stderr)
-        sys.exit(1)
+    # backfill() catches its own provider errors per-batch (reported via
+    # report["failed"]) and never lets one propagate here.
+    report = rje.backfill(provider=args.provider, model=args.model, batch_size=args.batch_size)
 
     _print_backfill(report)
     return report

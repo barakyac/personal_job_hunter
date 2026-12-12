@@ -50,6 +50,19 @@ def test_offer_with_no_recorded_prior_stage_is_ambiguous_not_assumed_eligible():
     assert result["eligibility"] == embedding_eligibility.AMBIGUOUS
 
 
+def test_a_missing_status_is_ambiguous_not_guessed():
+    result = embedding_eligibility.classify({})
+    assert result["eligibility"] == embedding_eligibility.AMBIGUOUS
+    assert "unrecognized status" in result["reason"]
+
+
+def test_an_unrecognized_status_string_is_ambiguous_not_guessed():
+    record = {"status": "Ghosted"}
+    result = embedding_eligibility.classify(record)
+    assert result["eligibility"] == embedding_eligibility.AMBIGUOUS
+    assert "Ghosted" in result["reason"]
+
+
 def test_eligible_stages_are_exactly_the_pipeline_statuses_after_applied():
     from src import storage
 

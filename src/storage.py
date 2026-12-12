@@ -96,9 +96,11 @@ POSTING_STATUS_UNKNOWN = "Unknown"
 POSTING_STATUS_OPTIONS = [POSTING_STATUS_OPEN, POSTING_STATUS_CLOSED, POSTING_STATUS_UNKNOWN]
 
 # Fields every fit-scoring result (src/fit_analysis.py) carries, beyond the
-# score itself. fit_similar_jobs_error is deliberately excluded - it's a
-# diagnostic for the scoring run that produced it, not a fit detail to show
-# or carry forward when a record moves between buckets.
+# score itself. fit_similar_jobs_error is deliberately excluded from this
+# list - it's a diagnostic for the scoring run that produced it, not a fit
+# detail to show or carry forward when a record moves between buckets. It
+# can still end up persisted on disk (a raw dict.update(result) at a scoring
+# call site writes it too), just never rendered or copied bucket-to-bucket.
 FIT_DETAIL_COLUMNS = ["fit_matched", "fit_required_gaps", "fit_preferred_gaps", "fit_unknowns", "fit_similar_jobs"]
 
 SAVED_COLUMNS = [

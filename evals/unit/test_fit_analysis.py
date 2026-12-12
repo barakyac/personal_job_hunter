@@ -1,6 +1,6 @@
 import pytest
 
-from src import fit_analysis, ollama_client, reference_job_similarity, storage
+from src import fit_analysis, ollama_client, openai_client, reference_job_similarity, storage
 
 
 def test_build_prompt_includes_resume_and_job_fields():
@@ -84,6 +84,28 @@ def test_analyze_with_posting_text_includes_similar_jobs_found_via_reference_job
     assert result["fit_similar_jobs_error"] == ""
 
 
+def test_analyze_with_posting_text_keeps_the_model_facing_preamble_out_of_the_stored_display_text(monkeypatch):
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        # The LLM-facing prompt keeps the calibration-only preamble...
+        assert "for calibration of scoring tone only" in user
+        return {"score": 8, "notes": "Strong match."}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+    monkeypatch.setattr(
+        reference_job_similarity,
+        "find_similar",
+        lambda job, **kwargs: [{"company": "Foo Co", "title": "Engineer", "outcome": "Interview", "similarity": 0.9}],
+    )
+
+    result = fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "posting text")
+
+    # ...but the value stored for display (columns/tooltips/dialogs) is just
+    # the bullet lines, with no duplicate heading or model-directed text.
+    assert "for calibration of scoring tone only" not in result["fit_similar_jobs"]
+    assert "SIMILAR PAST APPLICATIONS" not in result["fit_similar_jobs"]
+    assert result["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"
+
+
 def test_analyze_with_posting_text_leaves_similar_jobs_empty_when_none_are_found(monkeypatch):
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         assert "SIMILAR PAST APPLICATIONS" not in user
@@ -115,8 +137,49 @@ def test_analyze_with_posting_text_surfaces_a_similarity_lookup_failure_without_
     # The fit score itself still succeeds - a down embedding provider degrades
     # one extra signal, not the whole analysis.
     assert result["fit_score"] == 8
-    assert result["fit_similar_jobs"] == ""
+    # fit_similar_jobs is omitted entirely (not forced to "") so a caller
+    # doing records[i].update(result) leaves any previously-stored
+    # similar-jobs text on the record untouched by this transient failure.
+    assert "fit_similar_jobs" not in result
     assert "ollama is down" in result["fit_similar_jobs_error"]
+
+
+def test_analyze_with_posting_text_surfaces_an_openai_similarity_lookup_failure_too(monkeypatch):
+    """_similar_jobs_section catches both provider error types - this covers
+    the OpenAIError half (the OllamaError half is covered above)."""
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        return {"score": 8, "notes": "Strong match."}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+
+    def failing_find_similar(job, **kwargs):
+        raise openai_client.OpenAIError("OpenAI rejected the API key - check OPENAI_API_KEY.")
+
+    monkeypatch.setattr(reference_job_similarity, "find_similar", failing_find_similar)
+
+    result = fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "posting text")
+
+    assert result["fit_score"] == 8
+    assert "fit_similar_jobs" not in result
+    assert "OPENAI_API_KEY" in result["fit_similar_jobs_error"]
+
+
+def test_analyze_with_posting_text_preserves_a_previously_stored_similar_jobs_value_on_lookup_failure(monkeypatch):
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        return {"score": 8, "notes": "Strong match."}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+    monkeypatch.setattr(
+        reference_job_similarity,
+        "find_similar",
+        lambda job, **kwargs: (_ for _ in ()).throw(ollama_client.OllamaError("ollama is down")),
+    )
+
+    record = {"company": "Acme", "fit_similar_jobs": "- Foo Co - Engineer: Interview (similarity 0.90)"}
+    result = fit_analysis.analyze_with_posting_text("resume", record, "posting text")
+    record.update(result)
+
+    assert record["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"
 
 
 def test_analyze_with_posting_text_joins_evidence_lists_into_text_fields(monkeypatch):

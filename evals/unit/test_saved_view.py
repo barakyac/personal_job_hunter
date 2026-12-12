@@ -121,6 +121,17 @@ def test_fit_help_is_none_when_nothing_is_truncated():
     assert saved_view._fit_help(record, "Short note.") is None
 
 
+def test_fit_tooltip_includes_the_similar_past_applications_section():
+    record = {
+        "fit_notes": "Strong match.",
+        "fit_unknowns": "On-call experience not mentioned",
+        "fit_similar_jobs": "- Foo Co - Engineer: Interview (similarity 0.90)",
+    }
+    tooltip = saved_view._fit_tooltip(record)
+    assert "Similar past applications:" in tooltip
+    assert "Foo Co - Engineer: Interview" in tooltip
+
+
 def test_unverified_fields_warning_lists_the_flagged_fields():
     from src import saved_view
 
@@ -333,6 +344,7 @@ def test_bulk_edit_round_trip_preserves_fit_detail_and_checked_at_fields():
         "posting_status": storage.POSTING_STATUS_CLOSED, "posting_checked_at": "2026-11-20",
         "fit_matched": "Python: matches", "fit_required_gaps": "AWS: gap",
         "fit_preferred_gaps": "K8s: gap", "fit_unknowns": "On-call: unknown",
+        "fit_similar_jobs": "- Foo Co - Engineer: Interview (similarity 0.90)",
     }])
 
     at = AppTest.from_function(_render_saved).run()
@@ -345,6 +357,7 @@ def test_bulk_edit_round_trip_preserves_fit_detail_and_checked_at_fields():
     assert saved["fit_required_gaps"] == "AWS: gap"
     assert saved["fit_preferred_gaps"] == "K8s: gap"
     assert saved["fit_unknowns"] == "On-call: unknown"
+    assert saved["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"
 
 
 def test_closed_posting_hidden_by_default_toggle():

@@ -45,7 +45,7 @@ def main() -> None:
             print(f"FAILED ({exc})")
             continue
         new_score = result["fit_score"]
-        similar_count = result["fit_similar_jobs"].count("\n- ") + (1 if result["fit_similar_jobs"] else 0)
+        similar_count = sum(1 for line in result.get("fit_similar_jobs", "").splitlines() if line.startswith("- "))
         print(f"new={new_score} similar_jobs={similar_count}")
         rows.append({
             "kind": kind, "label": label, "old": float(old_score), "new": float(new_score),

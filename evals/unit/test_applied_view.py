@@ -43,6 +43,7 @@ def test_save_changes_preserves_fit_detail_fields():
         "company": "Acme", "title": "Backend", "status": "Applied", "date_applied": "2026-01-01",
         "fit_matched": "Python: matches", "fit_required_gaps": "AWS: gap",
         "fit_preferred_gaps": "K8s: gap", "fit_unknowns": "On-call: unknown",
+        "fit_similar_jobs": "- Foo Co - Engineer: Interview (similarity 0.90)",
     }])
 
     at = AppTest.from_function(_render_applied).run()
@@ -54,3 +55,4 @@ def test_save_changes_preserves_fit_detail_fields():
     assert record["fit_required_gaps"] == "AWS: gap"
     assert record["fit_preferred_gaps"] == "K8s: gap"
     assert record["fit_unknowns"] == "On-call: unknown"
+    assert record["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"

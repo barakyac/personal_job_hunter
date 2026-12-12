@@ -167,6 +167,68 @@ def test_backfill_skips_already_cached_jobs_on_a_second_run(monkeypatch):
     assert any("Repeat Co" in label for label in report_second_run["cached"])
 
 
+def test_backfill_re_embeds_a_stale_entry_in_place_without_duplicating_it(monkeypatch):
+    from src import embedding_text
+
+    record = _applied(company="Stale Co", status="Interview")
+    storage.save_applied([record])
+    text = embedding_text.prepare_text(record)
+    storage.save_reference_embeddings([{
+        "job_key": rje.job_key(record),
+        "company": "Stale Co",
+        "title": "Backend Engineer",
+        "provider": "ollama",
+        "model": ollama_client.DEFAULT_EMBEDDING_MODEL,
+        "dimensions": 3,
+        "text_prep_version": embedding_text.TEXT_PREP_VERSION - 1,  # outdated
+        "content_hash": embedding_text.content_hash(text),
+        "vector": [0.1, 0.2, 0.3],
+        "generated_at": "2026-01-01T00:00:00+00:00",
+    }])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[9.0, 9.0, 9.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    report = rje.backfill(provider="ollama")
+
+    assert any("Stale Co" in label for label in report["newly_embedded"])
+    stored = storage.load_reference_embeddings()
+    assert len(stored) == 1  # updated in place, not duplicated
+    assert stored[0]["vector"] == [9.0, 9.0, 9.0]
+    assert stored[0]["text_prep_version"] == embedding_text.TEXT_PREP_VERSION
+
+
+def test_backfill_under_a_second_provider_does_not_overwrite_the_first_providers_cached_embedding(monkeypatch):
+    # Regression guard: entries used to be keyed by job_key alone, so
+    # embedding the same job under a second provider silently replaced
+    # (and lost) the first provider's cached vector.
+    from src import openai_client
+
+    storage.save_applied([_applied(company="Dual Co", status="Interview")])
+
+    def fake_ollama_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 2.0, 3.0] for _ in texts]
+
+    def fake_openai_embed(texts, model=openai_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[9.0, 8.0, 7.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_ollama_embed)
+    monkeypatch.setattr(openai_client, "embed", fake_openai_embed)
+    monkeypatch.setitem(rje.PROVIDERS["openai"], "embed", fake_openai_embed)
+
+    rje.backfill(provider="ollama")
+    rje.backfill(provider="openai")
+
+    stored = storage.load_reference_embeddings()
+    assert len(stored) == 2
+    ollama_entry = next(e for e in stored if e["provider"] == "ollama")
+    openai_entry = next(e for e in stored if e["provider"] == "openai")
+    assert ollama_entry["vector"] == [1.0, 2.0, 3.0]
+    assert openai_entry["vector"] == [9.0, 8.0, 7.0]
+
+
 def test_backfill_saves_after_every_batch_not_only_at_the_end(monkeypatch):
     storage.save_applied([
         _applied(company="Co A", status="Interview"),

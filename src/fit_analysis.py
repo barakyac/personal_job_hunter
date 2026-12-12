@@ -28,29 +28,33 @@ def fetch_posting_text(link: str, timeout: int = 10) -> str:
     return text[:6000]
 
 
-def _similar_jobs_section(job: dict) -> tuple[str, str]:
+def _similar_jobs_section(job: dict) -> tuple[str, str, str]:
     """Looks up past reference jobs (src/reference_job_similarity.py) similar
-    to `job`, for scoring calibration only. Returns (prompt_text, error) -
-    a failed embedding call never blocks scoring: it's reported back via
-    `error` instead of raising, so one down provider degrades this one
-    extra signal rather than the whole fit score."""
+    to `job`, for scoring calibration only. Returns (prompt_text, display_text,
+    error) - two different renderings of the same bullets, because
+    prompt_text's model-directed preamble ("judge this posting strictly on
+    its own text above") only makes sense inlined in the LLM prompt, not
+    shown to a user in a column/tooltip/dialog. A failed embedding call
+    never blocks scoring: it's reported back via `error` instead of
+    raising, so one down provider degrades this one extra signal rather
+    than the whole fit score."""
     try:
         similar = reference_job_similarity.find_similar(job)
     except (ollama_client.OllamaError, openai_client.OpenAIError) as exc:
-        return "", str(exc)
+        return "", "", str(exc)
 
     if not similar:
-        return "", ""
+        return "", "", ""
 
-    lines = [
+    display_text = "\n".join(
         f"- {s['company']} - {s['title']}: {s['outcome']} (similarity {s['similarity']:.2f})" for s in similar
-    ]
-    text = (
+    )
+    prompt_text = (
         "\nSIMILAR PAST APPLICATIONS (for calibration of scoring tone only - these are not "
         "evidence about this specific job's requirements; judge this posting strictly on its "
-        "own text above):\n" + "\n".join(lines)
+        "own text above):\n" + display_text
     )
-    return text, ""
+    return prompt_text, display_text, ""
 
 
 def build_prompt(resume_text: str, job: dict, posting_text: str, similar_jobs_text: str = "") -> str:
@@ -135,8 +139,8 @@ def analyze_with_posting_text(
 ) -> dict:
     """Score a job given posting text that's already been fetched (e.g. by the agent
     via WebFetch, for sites a plain GET request can't reach)."""
-    similar_jobs_text, similar_jobs_error = _similar_jobs_section(job)
-    prompt = build_prompt(resume_text, job, posting_text, similar_jobs_text)
+    similar_jobs_prompt_text, similar_jobs_display_text, similar_jobs_error = _similar_jobs_section(job)
+    prompt = build_prompt(resume_text, job, posting_text, similar_jobs_prompt_text)
     result = ollama_client.chat_json(SYSTEM_PROMPT, prompt, model=model)
     score = result.get("score")
     try:
@@ -149,16 +153,23 @@ def analyze_with_posting_text(
         # silently store fit_score=None as if scoring had succeeded, instead
         # of this one bad response reporting as the error it actually is.
         raise ollama_client.OllamaError(f"Model response missing a valid \"score\" (1-10): {result!r}")
-    return {
+    scored = {
         "fit_score": score,
         "fit_notes": result.get("notes", ""),
         "fit_matched": _join_items(result.get("matched")),
         "fit_required_gaps": _join_items(result.get("required_gaps")),
         "fit_preferred_gaps": _join_items(result.get("preferred_gaps")),
         "fit_unknowns": _join_items(result.get("unknowns")),
-        "fit_similar_jobs": similar_jobs_text.strip(),
         "fit_similar_jobs_error": similar_jobs_error,
     }
+    # Omit fit_similar_jobs entirely on a lookup failure instead of forcing
+    # it to "" - the failure is transient and unrelated to the fit score
+    # itself, so callers that do records[i].update(scored) leave whatever
+    # similar-jobs text was already on the record untouched rather than
+    # silently discarding it.
+    if not similar_jobs_error:
+        scored["fit_similar_jobs"] = similar_jobs_display_text
+    return scored
 
 
 def analyze(resume_text: str, job: dict, model: str = ollama_client.DEFAULT_MODEL) -> dict:

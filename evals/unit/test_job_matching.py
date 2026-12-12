@@ -517,8 +517,8 @@ def test_candidate_with_only_a_company_is_invalid():
 
 def test_save_to_saved_jobs_copies_and_marks_saved():
     job_matching.add_candidates(
-        [_job(fit_score=8, fit_notes="good", source_detail="LinkedIn: picks",
-              posting_status=storage.POSTING_STATUS_OPEN)],
+        [_job(fit_score=8, fit_notes="good", fit_similar_jobs="- Foo Co - Engineer: Interview (similarity 0.90)",
+              source_detail="LinkedIn: picks", posting_status=storage.POSTING_STATUS_OPEN)],
         storage.MATCH_SOURCE_LINKEDIN,
     )
     assert job_matching.save_to_saved_jobs(_job()) is True
@@ -527,6 +527,7 @@ def test_save_to_saved_jobs_copies_and_marks_saved():
     assert saved["company"] == "Acme"
     assert saved["description"] == "Python, Azure, distributed systems"
     assert saved["fit_score"] == 8
+    assert saved["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"
     assert saved["posting_status"] == storage.POSTING_STATUS_OPEN
     assert "LinkedIn: picks" in saved["notes"]
     assert storage.load_matched()[0]["match_status"] == storage.MATCH_STATUS_SAVED
@@ -558,13 +559,18 @@ def test_save_to_saved_jobs_forced_refuses_an_already_saved_job_too():
 
 
 def test_apply_to_applied_jobs_copies_and_marks_applied():
-    job_matching.add_candidates([_job(fit_score=8, fit_notes="good", source_detail="LinkedIn: picks")], "src")
+    job_matching.add_candidates(
+        [_job(fit_score=8, fit_notes="good", fit_similar_jobs="- Foo Co - Engineer: Interview (similarity 0.90)",
+              source_detail="LinkedIn: picks")],
+        "src",
+    )
     assert job_matching.apply_to_applied_jobs(_job()) is True
 
     [applied] = storage.load_applied()
     assert applied["company"] == "Acme"
     assert applied["description"] == "Python, Azure, distributed systems"
     assert applied["fit_score"] == 8
+    assert applied["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"
     assert applied["status"] == "Applied"
     assert applied["date_applied"]
     assert "LinkedIn: picks" in applied["notes"]
@@ -890,7 +896,8 @@ def test_apply_to_applied_jobs_forced_preserves_the_saved_records_own_edits():
         "company": "Acme", "title": "Backend Engineer", "link": "https://acme.example/jobs/1",
         "salary": "$180k (negotiated)", "notes": "Recruiter: Jane, phone screen scheduled",
         "description": "Corrected via the real JD, not the scraped one",
-        "fit_score": 9, "fit_notes": "Great fit, verified manually", "date_saved": "2026-11-01",
+        "fit_score": 9, "fit_notes": "Great fit, verified manually",
+        "fit_similar_jobs": "- Foo Co - Engineer: Interview (similarity 0.90)", "date_saved": "2026-11-01",
     }])
 
     assert job_matching.apply_to_applied_jobs(_job(), force=True) is True
@@ -900,6 +907,7 @@ def test_apply_to_applied_jobs_forced_preserves_the_saved_records_own_edits():
     assert applied["notes"] == "Recruiter: Jane, phone screen scheduled"
     assert applied["description"] == "Corrected via the real JD, not the scraped one"
     assert applied["fit_score"] == 9
+    assert applied["fit_similar_jobs"] == "- Foo Co - Engineer: Interview (similarity 0.90)"
     assert applied["fit_notes"] == "Great fit, verified manually"
     assert applied["date_saved"] == "2026-11-01"
     assert applied["date_applied"]

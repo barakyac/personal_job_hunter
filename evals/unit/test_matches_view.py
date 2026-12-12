@@ -131,6 +131,7 @@ def test_why_you_match_dialog_shows_evidence_backed_sections():
         "fit_required_gaps": "AWS required; resume only shows GCP",
         "fit_preferred_gaps": "Kubernetes preferred; not on resume",
         "fit_unknowns": "On-call experience not mentioned",
+        "fit_similar_jobs": "- Foo Co - Engineer: Interview (similarity 0.90)",
     }])
     at = AppTest.from_function(_render).run()
     button = next(b for b in at.button if b.key and b.key.startswith("match_score_open_"))
@@ -142,6 +143,7 @@ def test_why_you_match_dialog_shows_evidence_backed_sections():
     assert "AWS required" in text
     assert "Kubernetes preferred" in text
     assert "On-call experience not mentioned" in text
+    assert "Foo Co - Engineer: Interview" in text
 
 
 def test_card_shows_closed_posting_status():

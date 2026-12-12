@@ -194,6 +194,32 @@ def test_embed_wraps_authentication_error(monkeypatch):
         openai_client.embed(["job one"])
 
 
+def test_embed_wraps_rate_limit_error(monkeypatch):
+    import openai as openai_sdk
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    req = httpx2.Request("POST", "https://api.openai.com/v1/embeddings")
+    resp = httpx2.Response(429, request=req)
+    err = openai_sdk.RateLimitError("rate limited", response=resp, body=None)
+    monkeypatch.setattr(openai_client.openai, "OpenAI", _fake_openai_embedding_factory(err))
+
+    with pytest.raises(openai_client.OpenAIError, match="rate limit"):
+        openai_client.embed(["job one"])
+
+
+def test_embed_wraps_generic_api_status_error(monkeypatch):
+    import openai as openai_sdk
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    req = httpx2.Request("POST", "https://api.openai.com/v1/embeddings")
+    resp = httpx2.Response(500, request=req)
+    err = openai_sdk.APIStatusError("server error", response=resp, body=None)
+    monkeypatch.setattr(openai_client.openai, "OpenAI", _fake_openai_embedding_factory(err))
+
+    with pytest.raises(openai_client.OpenAIError, match="OpenAI API error"):
+        openai_client.embed(["job one"])
+
+
 def test_embed_wraps_connection_error(monkeypatch):
     import openai as openai_sdk
 

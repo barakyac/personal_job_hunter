@@ -9,10 +9,14 @@ src/ollama_client.py and src/openai_client.py; this is a deliberate
 exception to this repo's "provider parity" convention
 (.claude/skills/code-review/SKILL.md), not an oversight.
 
-Deduplication and caching key off a job_key(), since this app has no job ID
+Deduplication and caching key off job_key() (since this app has no job ID
 field anywhere - see src/job_ingestion_services/job_identity_matcher.py,
 whose canonical-link/company+title identity rules are reused here rather
-than inventing a new identifier nothing else in the app would populate.
+than inventing a new identifier nothing else in the app would populate),
+combined with the embedding's own provider+model. A job embedded under both
+Ollama and OpenAI keeps one cached vector per provider/model, side by side -
+without the provider/model in the key, re-embedding under a second provider
+would silently overwrite and lose the first one's cached vector.
 """
 import time
 from datetime import datetime, timezone
@@ -53,7 +57,14 @@ def job_key(record: dict) -> str:
     return "||".join(_identity.identity_key(record))
 
 
-def _cache_entry(entries_by_key: dict, key: str) -> dict | None:
+def _cache_key(job_key_value: str, provider: str, model: str) -> tuple[str, str, str]:
+    """Entries are kept per (job_key, provider, model), not job_key alone -
+    otherwise embedding the same job under a second provider/model would
+    silently overwrite and lose the first one's cached vector."""
+    return (job_key_value, provider, model)
+
+
+def _cache_entry(entries_by_key: dict, key: tuple[str, str, str]) -> dict | None:
     return entries_by_key.get(key)
 
 
@@ -73,7 +84,10 @@ def preview(model: str | None = None, provider: str = "ollama") -> dict:
     company/title only - never by their full description text."""
     resolved_model = model or PROVIDERS[provider]["default_model"]
     applied = storage.load_applied()
-    cached_entries = {e.get("job_key"): e for e in storage.load_reference_embeddings()}
+    cached_entries = {
+        _cache_key(e.get("job_key"), e.get("provider"), e.get("model")): e
+        for e in storage.load_reference_embeddings()
+    }
 
     report = {
         "eligible": [],
@@ -103,7 +117,7 @@ def preview(model: str | None = None, provider: str = "ollama") -> dict:
             continue
 
         key = job_key(record)
-        entry = _cache_entry(cached_entries, key)
+        entry = _cache_entry(cached_entries, _cache_key(key, provider, resolved_model))
         if _is_cached(entry, text, resolved_model):
             report["cached"].append(label)
         else:
@@ -132,7 +146,9 @@ def backfill(provider: str = "ollama", model: str | None = None, batch_size: int
     report["failed"] = []
 
     embeddings = storage.load_reference_embeddings()
-    embeddings_by_key = {e.get("job_key"): i for i, e in enumerate(embeddings)}
+    embeddings_by_key = {
+        _cache_key(e.get("job_key"), e.get("provider"), e.get("model")): i for i, e in enumerate(embeddings)
+    }
 
     for start in range(0, len(pending), batch_size):
         batch = pending[start : start + batch_size]
@@ -169,9 +185,10 @@ def backfill(provider: str = "ollama", model: str | None = None, batch_size: int
                 "vector": vector,
                 "generated_at": generated_at,
             }
-            existing_index = embeddings_by_key.get(job["job_key"])
+            cache_key = _cache_key(job["job_key"], provider, resolved_model)
+            existing_index = embeddings_by_key.get(cache_key)
             if existing_index is None:
-                embeddings_by_key[job["job_key"]] = len(embeddings)
+                embeddings_by_key[cache_key] = len(embeddings)
                 embeddings.append(entry)
             else:
                 embeddings[existing_index] = entry
