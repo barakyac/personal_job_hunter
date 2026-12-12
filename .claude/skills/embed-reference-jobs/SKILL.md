@@ -48,10 +48,10 @@ field) is reported as **ambiguous**, never guessed at.
    A job already embedded under the current model/text-preparation version
    is skipped automatically (its `content_hash` still matches) - re-running
    this is always safe and cheap.
-4. **Report results**: eligible, newly embedded, already cached, ambiguous,
-   missing description, and failed counts (with the error for each failure,
-   never the job text itself). A failed job is safe to retry later - just
-   run `backfill` again.
+4. **Report results**: eligible, not eligible, newly embedded, already
+   cached, ambiguous, missing description, and failed counts (with the
+   error for each failure, never the job text itself). A failed job is
+   safe to retry later - just run `backfill` again.
 
 ## Notes
 

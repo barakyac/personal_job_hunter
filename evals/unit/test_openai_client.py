@@ -113,13 +113,15 @@ def test_chat_wraps_connection_error(monkeypatch):
 
 
 class _EmbeddingItem:
-    def __init__(self, embedding):
+    def __init__(self, embedding, index):
         self.embedding = embedding
+        self.index = index
 
 
 class _EmbeddingsResponse:
-    def __init__(self, vectors):
-        self.data = [_EmbeddingItem(v) for v in vectors]
+    def __init__(self, vectors, indices=None):
+        indices = range(len(vectors)) if indices is None else indices
+        self.data = [_EmbeddingItem(v, i) for v, i in zip(vectors, indices)]
 
 
 class _Embeddings:
@@ -179,6 +181,36 @@ def test_embed_sends_texts_and_model_unchanged(monkeypatch):
     kwargs = holder["client"].embeddings.last_kwargs
     assert kwargs["input"] == ["job one"]
     assert kwargs["model"] == "text-embedding-3-small"
+
+
+def test_embed_sorts_by_index_instead_of_trusting_response_order(monkeypatch):
+    # Regression guard: the OpenAI SDK puts an `index` on every returned item
+    # specifically so callers restore input order rather than assume
+    # response.data order matches `input` order - without sorting by it, a
+    # reordered response would silently pair the wrong vector with the
+    # wrong input text.
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        openai_client.openai,
+        "OpenAI",
+        _fake_openai_embedding_factory(_EmbeddingsResponse([[0.3, 0.4], [0.1, 0.2]], indices=[1, 0])),
+    )
+
+    result = openai_client.embed(["job one", "job two"])
+
+    assert result == [[0.1, 0.2], [0.3, 0.4]]
+
+
+def test_embed_raises_when_response_has_fewer_vectors_than_inputs(monkeypatch):
+    # Regression guard: a short response used to be silently zipped against
+    # the input batch, dropping the trailing jobs with no error at all.
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        openai_client.openai, "OpenAI", _fake_openai_embedding_factory(_EmbeddingsResponse([[0.1, 0.2]]))
+    )
+
+    with pytest.raises(openai_client.OpenAIError, match="1 embeddings for 2 inputs"):
+        openai_client.embed(["job one", "job two"])
 
 
 def test_embed_wraps_authentication_error(monkeypatch):

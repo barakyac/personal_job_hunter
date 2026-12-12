@@ -34,13 +34,14 @@ def _similar_jobs_section(job: dict) -> tuple[str, str, str]:
     error) - two different renderings of the same bullets, because
     prompt_text's model-directed preamble ("judge this posting strictly on
     its own text above") only makes sense inlined in the LLM prompt, not
-    shown to a user in a column/tooltip/dialog. A failed embedding call
-    never blocks scoring: it's reported back via `error` instead of
-    raising, so one down provider degrades this one extra signal rather
-    than the whole fit score."""
+    shown to a user in a column/tooltip/dialog. A failed embedding call or
+    a corrupted embeddings/applied cache file never blocks scoring: it's
+    reported back via `error` instead of raising, so one down provider or
+    one damaged cache degrades this one extra signal rather than the whole
+    fit score."""
     try:
         similar = reference_job_similarity.find_similar(job)
-    except (ollama_client.OllamaError, openai_client.OpenAIError) as exc:
+    except (ollama_client.OllamaError, openai_client.OpenAIError, RuntimeError) as exc:
         return "", "", str(exc)
 
     if not similar:

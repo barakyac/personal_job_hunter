@@ -47,8 +47,9 @@ LinkedIn and other JS-heavy/login-gated sites) and hand that text to Ollama.
 Scoring also looks up past reference-job embeddings (built by the
 `embed-reference-jobs` skill, stored in
 `data/embeddings/reference_job_embeddings.json`) via
-`src/reference_job_similarity.find_similar()`, using local Ollama
-(`nomic-embed-text`, v1.5). When one or more past applications score above
+`src/reference_job_similarity.find_similar()`, using local Ollama (whatever
+model `ollama_client.DEFAULT_EMBEDDING_MODEL` resolves to, currently
+`nomic-embed-text`). When one or more past applications score above
 the similarity threshold, their company/title/outcome is added to the
 prompt as a calibration-only note - never as evidence about the current
 posting's own requirements - and saved onto the record as `fit_similar_jobs`

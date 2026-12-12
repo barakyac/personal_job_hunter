@@ -281,6 +281,30 @@ def test_backfill_retries_a_failing_batch_then_marks_it_failed_without_aborting_
     assert "Bad Co" not in stored_companies
 
 
+def test_backfill_marks_a_batch_failed_instead_of_misaligning_it_when_the_provider_returns_too_few_vectors(
+    monkeypatch,
+):
+    # Defense in depth: embed_fn() for each known provider already
+    # validates its own response length, but backfill() double-checks
+    # before zip(batch, vectors) too, so a future provider without that
+    # check can't silently persist a vector under the wrong job_key.
+    storage.save_applied([
+        _applied(company="First Co", status="Interview", title="First Title"),
+        _applied(company="Second Co", status="Interview", title="Second Title"),
+    ])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 2.0]]  # one vector for a batch of two jobs
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    report = rje.backfill(provider="ollama", batch_size=2)
+
+    assert len(report["failed"]) == 2
+    assert report["newly_embedded"] == []
+    assert storage.load_reference_embeddings() == []
+
+
 # --- data preservation ---------------------------------------------------
 
 def test_backfill_never_mutates_the_original_applied_records(monkeypatch):

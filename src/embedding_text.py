@@ -1,5 +1,5 @@
 """Builds the text handed to an embedding model from an Applied Position
-record, without touching the record's own `description` field.
+record, without mutating the record's own `description` field.
 
 Job records in this app store one unstructured `description` blob (plus a
 real `title` field) - there's no existing separation of responsibilities /

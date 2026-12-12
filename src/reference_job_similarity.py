@@ -13,7 +13,10 @@ re-embedding.
 import math
 
 from src import embedding_eligibility, embedding_text, storage
+from src.job_ingestion_services.job_identity_matcher import JobIdentityMatcher
 from src.reference_job_embeddings import PROVIDERS, job_key
+
+_identity = JobIdentityMatcher()
 
 DEFAULT_TOP_K = 3
 
@@ -49,12 +52,16 @@ def find_similar(
     `record`'s own prepared text, sorted by similarity descending. Returns
     `{"company", "title", "outcome", "similarity"}` dicts.
 
-    Never returns `record` itself (matched by job_key), and never compares
+    Never returns `record` itself - matched by job_key, and also by
+    company+title identity so a stale cache entry from before `record` had
+    a link doesn't match as a "similar" job to its own newer self - and
+    never compares
     against an embedding stored under a different provider/model than the
     one requested - cosine similarity across different embedding spaces
     isn't meaningful. Raises the provider's own error type (e.g.
-    OllamaError) if the embedding call itself fails - callers decide
-    whether that should block scoring or just mean no examples this time.
+    OllamaError) if the embedding call itself fails, or RuntimeError if the
+    embeddings/applied cache files are corrupted - callers decide whether
+    that should block scoring or just mean no examples this time.
     """
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown embedding provider {provider!r}; choose one of {list(PROVIDERS)}")
@@ -73,6 +80,13 @@ def find_similar(
         return []
 
     exclude_key = job_key(record)
+    # Also exclude by company+title identity, not just job_key: a record's
+    # job_key changes when a link is added to it later (job_key() prefers
+    # the link once there is one), which otherwise leaves a stale entry
+    # under its old key free to match as a "similar" job to its own newer
+    # self - see embed_reference_jobs backfill() for where that stale
+    # entry comes from.
+    exclude_identity = _identity.identity_key(record)
     embed_fn = PROVIDERS[provider]["embed"]
     query_vector = embed_fn([text], model=resolved_model)[0]
 
@@ -83,7 +97,19 @@ def find_similar(
         key = entry.get("job_key")
         if key == exclude_key:
             continue
-        similarity = _cosine_similarity(query_vector, entry.get("vector") or [])
+        if _identity.identity_key({"company": entry.get("company", ""), "title": entry.get("title", "")}) == (
+            exclude_identity
+        ):
+            continue
+        vector = entry.get("vector") or []
+        if not vector:
+            # A missing/empty vector is a corrupted cache entry, not a
+            # legitimately unrelated job - _cosine_similarity would score
+            # it 0.0 and it would then be filtered out below exactly like
+            # an unrelated job, silently hiding the corruption. Skip it
+            # explicitly instead so the two cases stay distinguishable.
+            continue
+        similarity = _cosine_similarity(query_vector, vector)
         if similarity < min_similarity:
             continue
         applied_record = applied_by_key.get(key)

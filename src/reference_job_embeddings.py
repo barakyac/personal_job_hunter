@@ -80,8 +80,11 @@ def _is_cached(entry: dict | None, text: str, model: str) -> bool:
 
 def preview(model: str | None = None, provider: str = "ollama") -> dict:
     """Classifies every Applied Position and reports what a backfill() run
-    would do, without calling any embedding API. Lists identify jobs by
-    company/title only - never by their full description text."""
+    would do, without calling any embedding API. The `label` field on every
+    entry identifies jobs by company/title only; `needs_embedding` entries
+    also carry the full prepared `text` and original `record`, for
+    backfill() to consume directly - a caller that logs or prints this
+    report should use `label`, not dump the dict wholesale."""
     resolved_model = model or PROVIDERS[provider]["default_model"]
     applied = storage.load_applied()
     cached_entries = {
@@ -168,6 +171,17 @@ def backfill(provider: str = "ollama", model: str | None = None, batch_size: int
         if vectors is None:
             for job in batch:
                 report["failed"].append({"label": job["label"], "error": str(last_error)})
+            continue
+
+        # Defense in depth: embed_fn() for each known provider already
+        # validates this itself, but a future provider added to PROVIDERS
+        # without that check could otherwise zip a mismatched batch below
+        # and silently persist vectors under the wrong job_key. Treat it
+        # like a failed batch instead of aborting the whole run.
+        if len(vectors) != len(batch):
+            error = f"{provider} returned {len(vectors)} vectors for a batch of {len(batch)} jobs."
+            for job in batch:
+                report["failed"].append({"label": job["label"], "error": error})
             continue
 
         generated_at = datetime.now(timezone.utc).isoformat()

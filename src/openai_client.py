@@ -51,4 +51,9 @@ def embed(texts: list[str], model: str = DEFAULT_EMBEDDING_MODEL, timeout: float
     except openai.APIConnectionError as exc:
         raise OpenAIError(f"Could not reach the OpenAI API: {exc}") from exc
 
-    return [item.embedding for item in response.data]
+    items = sorted(response.data, key=lambda item: item.index)
+    if len(items) != len(texts):
+        raise OpenAIError(
+            f"OpenAI returned {len(items)} embeddings for {len(texts)} inputs using model {model!r}."
+        )
+    return [item.embedding for item in items]

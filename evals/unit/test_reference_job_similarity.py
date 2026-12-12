@@ -70,6 +70,42 @@ def test_find_similar_excludes_the_record_being_scored_by_job_key(monkeypatch):
     assert rjs.find_similar(record) == []
 
 
+def test_find_similar_excludes_a_stale_entry_from_before_the_record_had_a_link(monkeypatch):
+    # Regression guard: job_key() prefers the canonical link once a record
+    # has one, so a record embedded before it had a link leaves a stale
+    # cache entry under its old company||title key. That stale entry used
+    # to pass the job_key exclusion check (different key now) and come
+    # back as a "similar" job to its own newer self.
+    before_link = _applied(company="Acme", title="Backend Engineer")
+    storage.save_reference_embeddings([_cached_entry(before_link, [1.0, 0.0])])
+
+    after_link = _applied(company="Acme", title="Backend Engineer", link="https://www.linkedin.com/jobs/view/123/")
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    assert rjs.find_similar(after_link, min_similarity=0.75) == []
+
+
+def test_find_similar_skips_a_candidate_with_a_missing_or_empty_vector(monkeypatch):
+    # Regression guard: a missing/empty vector used to score 0.0 via
+    # _cosine_similarity and get filtered out identically to a genuinely
+    # unrelated job, hiding a corrupted cache entry instead of being
+    # distinguishable from it.
+    corrupted = _cached_entry(_applied(company="Initech", title="Payments Engineer"), [1.0, 0.0])
+    corrupted["vector"] = []
+    storage.save_reference_embeddings([corrupted])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    assert rjs.find_similar(_applied(company="Acme"), min_similarity=0.75) == []
+
+
 def test_find_similar_filters_out_candidates_below_the_similarity_threshold(monkeypatch):
     unrelated = _applied(company="Globex", title="Frontend Designer", description=_OTHER_DESCRIPTION)
     storage.save_reference_embeddings([_cached_entry(unrelated, [0.0, 1.0])])

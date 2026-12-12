@@ -41,14 +41,15 @@ def main() -> None:
         print(f"Re-scoring [{kind}] {label} (old={old_score}) ...", end=" ", flush=True)
         try:
             result = fit_analysis.analyze(resume_text, job)
-        except ollama_client.OllamaError as exc:
+            new_score = result["fit_score"]
+            old_score_f, new_score_f = float(old_score), float(new_score)
+        except (ollama_client.OllamaError, RuntimeError, TypeError, ValueError) as exc:
             print(f"FAILED ({exc})")
             continue
-        new_score = result["fit_score"]
         similar_count = sum(1 for line in result.get("fit_similar_jobs", "").splitlines() if line.startswith("- "))
         print(f"new={new_score} similar_jobs={similar_count}")
         rows.append({
-            "kind": kind, "label": label, "old": float(old_score), "new": float(new_score),
+            "kind": kind, "label": label, "old": old_score_f, "new": new_score_f,
             "similar_count": similar_count, "error": result["fit_similar_jobs_error"],
         })
 

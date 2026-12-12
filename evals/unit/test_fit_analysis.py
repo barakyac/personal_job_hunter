@@ -164,6 +164,29 @@ def test_analyze_with_posting_text_surfaces_an_openai_similarity_lookup_failure_
     assert "OPENAI_API_KEY" in result["fit_similar_jobs_error"]
 
 
+def test_analyze_with_posting_text_surfaces_a_corrupted_cache_file_without_blocking_scoring(monkeypatch):
+    # Regression guard: storage.load_reference_embeddings()/load_applied()
+    # raise RuntimeError (by design) on a corrupted/truncated JSON file.
+    # _similar_jobs_section's docstring promises this never blocks scoring
+    # - it used to only catch OllamaError/OpenAIError, so this would have
+    # escaped and crashed the whole analyze() call instead.
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        return {"score": 8, "notes": "Strong match."}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+
+    def failing_find_similar(job, **kwargs):
+        raise RuntimeError("reference_job_embeddings.json is corrupted")
+
+    monkeypatch.setattr(reference_job_similarity, "find_similar", failing_find_similar)
+
+    result = fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "posting text")
+
+    assert result["fit_score"] == 8
+    assert "fit_similar_jobs" not in result
+    assert "corrupted" in result["fit_similar_jobs_error"]
+
+
 def test_analyze_with_posting_text_preserves_a_previously_stored_similar_jobs_value_on_lookup_failure(monkeypatch):
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         return {"score": 8, "notes": "Strong match."}
