@@ -49,6 +49,10 @@ def _match_profile_file() -> Path:
     return data_dir() / "match_profile.json"
 
 
+def _reference_embeddings_file() -> Path:
+    return data_dir() / "embeddings" / "reference_job_embeddings.json"
+
+
 def personal_dir() -> Path:
     return data_dir() / "personal"
 
@@ -92,8 +96,10 @@ POSTING_STATUS_UNKNOWN = "Unknown"
 POSTING_STATUS_OPTIONS = [POSTING_STATUS_OPEN, POSTING_STATUS_CLOSED, POSTING_STATUS_UNKNOWN]
 
 # Fields every fit-scoring result (src/fit_analysis.py) carries, beyond the
-# score itself.
-FIT_DETAIL_COLUMNS = ["fit_matched", "fit_required_gaps", "fit_preferred_gaps", "fit_unknowns"]
+# score itself. fit_similar_jobs_error is deliberately excluded - it's a
+# diagnostic for the scoring run that produced it, not a fit detail to show
+# or carry forward when a record moves between buckets.
+FIT_DETAIL_COLUMNS = ["fit_matched", "fit_required_gaps", "fit_preferred_gaps", "fit_unknowns", "fit_similar_jobs"]
 
 SAVED_COLUMNS = [
     "company", "title", "link", "location", "salary", "posting_status", "posting_checked_at",
@@ -126,7 +132,11 @@ def _load(path: Path) -> list[dict]:
 
 
 def _save(path: Path, records: list[dict]) -> None:
-    data_dir().mkdir(parents=True, exist_ok=True)
+    # path.parent rather than data_dir() itself so a bucket nested one level
+    # deeper (e.g. embeddings/reference_job_embeddings.json) gets its own
+    # subdirectory created too - a no-op for every flat-file bucket, whose
+    # parent already is data_dir().
+    path.parent.mkdir(parents=True, exist_ok=True)
     # Keep a rolling copy of what's about to be overwritten - cheap
     # insurance against a bad write (ours or a future bug's) losing data
     # with nowhere to recover it from.
@@ -213,6 +223,19 @@ def load_matched() -> list[dict]:
 
 def save_matched(records: list[dict]) -> None:
     _save(_matched_file(), records)
+
+
+# Reference-job embeddings: one row per eligible Applied Position (see
+# src/embedding_eligibility.py), keyed by a stable job key (not a job ID -
+# this app has none - see src/reference_job_embeddings.job_key()) rather than
+# by list position, since this file is written by a separate backfill script
+# on its own schedule and must never assume it lines up with applied_positions.json.
+def load_reference_embeddings() -> list[dict]:
+    return _load(_reference_embeddings_file())
+
+
+def save_reference_embeddings(records: list[dict]) -> None:
+    _save(_reference_embeddings_file(), records)
 
 
 def match_profile_is_corrupted() -> bool:

@@ -39,6 +39,7 @@ def _fit_explanation_dialog(record: dict) -> None:
         ("Required gaps", record.get("fit_required_gaps")),
         ("Preferred gaps", record.get("fit_preferred_gaps")),
         ("Not mentioned in the resume", record.get("fit_unknowns")),
+        ("Similar past applications", record.get("fit_similar_jobs")),
     ]
     for label, text in sections:
         if text:

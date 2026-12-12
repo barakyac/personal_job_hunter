@@ -3,7 +3,11 @@ import json
 import requests
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
+EMBED_URL = "http://localhost:11434/api/embed"
 DEFAULT_MODEL = "qwen3.5:9b"
+# Not pulled by default - run `ollama pull nomic-embed-text` before using
+# embed() with this model.
+DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
 
 # Qwen3.5's own recommended sampling settings for non-thinking mode (think=False
 # below) - without these, calls fall back to Ollama's generic defaults instead.
@@ -80,3 +84,23 @@ def chat(messages: list[dict], model: str = DEFAULT_MODEL, timeout: int = 300) -
         },
         timeout,
     )
+
+
+def embed(texts: list[str], model: str = DEFAULT_EMBEDDING_MODEL, timeout: int = 300) -> list[list[float]]:
+    """One embedding vector per entry in `texts`, same order. Ollama's
+    `/api/embed` already accepts a batch (`input` as a list), so one call
+    here covers a whole batch - no need to loop per text."""
+    try:
+        resp = requests.post(EMBED_URL, json={"model": model, "input": texts}, timeout=timeout)
+        resp.raise_for_status()
+    except requests.RequestException as exc:
+        raise OllamaError(f"Could not reach Ollama at {EMBED_URL} (is `ollama serve` running?): {exc}") from exc
+
+    body = resp.json()
+    embeddings = body.get("embeddings")
+    if not isinstance(embeddings, list) or len(embeddings) != len(texts):
+        raise OllamaError(
+            f"Ollama returned an unexpected embeddings response for model {model!r} "
+            f"(expected {len(texts)} vectors): {body!r}"
+        )
+    return embeddings

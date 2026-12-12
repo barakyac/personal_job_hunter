@@ -233,6 +233,7 @@ def _fit_tooltip(record: dict) -> str:
         ("Required gaps", record.get("fit_required_gaps")),
         ("Preferred gaps", record.get("fit_preferred_gaps")),
         ("Not mentioned in the resume", record.get("fit_unknowns")),
+        ("Similar past applications", record.get("fit_similar_jobs")),
     ]
     parts = [record.get("fit_notes") or ""]
     for label, text in sections:
@@ -386,6 +387,7 @@ def render() -> None:
                 "fit_required_gaps": st.column_config.TextColumn("Required Gaps", width="large"),
                 "fit_preferred_gaps": st.column_config.TextColumn("Preferred Gaps", width="large"),
                 "fit_unknowns": st.column_config.TextColumn("Not Mentioned In Resume", width="large"),
+                "fit_similar_jobs": st.column_config.TextColumn("Similar Past Applications", width="large"),
             },
         )
 

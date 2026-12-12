@@ -1,0 +1,236 @@
+import copy
+
+from src import ollama_client, reference_job_embeddings as rje, storage
+
+_LONG_DESCRIPTION = (
+    "We are hiring a senior backend engineer to own our core payments platform, "
+    "designing APIs and leading reliability work across the team."
+)
+
+
+def _applied(company="Acme", title="Backend Engineer", status="Interview", link="", **extra):
+    record = {"company": company, "title": title, "status": status, "link": link, "description": _LONG_DESCRIPTION}
+    record.update(extra)
+    return record
+
+
+def _stub_embed(monkeypatch, fake_embed):
+    """Swap src.ollama_client.embed for `fake_embed` for the duration of a
+    test. reference_job_embeddings.PROVIDERS["ollama"]["embed"] was bound to
+    the real function at import time, so it must be patched too."""
+    monkeypatch.setattr(ollama_client, "embed", fake_embed)
+    monkeypatch.setitem(rje.PROVIDERS["ollama"], "embed", fake_embed)
+
+
+# --- job_key -----------------------------------------------------------
+
+def test_job_key_uses_canonical_link_so_two_link_variants_for_the_same_posting_match():
+    a = _applied(link="https://www.linkedin.com/jobs/view/1234567/")
+    b = _applied(link="https://www.linkedin.com/comm/jobs/view/backend-engineer-1234567?trackingId=abc")
+    assert rje.job_key(a) == rje.job_key(b)
+
+
+def test_job_key_falls_back_to_normalized_company_and_title_without_a_link():
+    a = _applied(company="Acme", title="Backend Engineer", link="")
+    b = _applied(company="  acme ", title="backend engineer", link="")
+    assert rje.job_key(a) == rje.job_key(b)
+
+
+def test_job_key_distinguishes_different_links_even_with_same_company_and_title():
+    a = _applied(link="https://acme.example/jobs/1")
+    b = _applied(link="https://acme.example/jobs/2")
+    assert rje.job_key(a) != rje.job_key(b)
+
+
+# --- preview -------------------------------------------------------------
+
+def test_preview_buckets_applications_by_eligibility():
+    storage.save_applied([
+        _applied(company="Eligible Co", status="Interview"),
+        _applied(company="Stuck Co", status="Applied"),
+        _applied(company="Withdrawn Co", status="Withdrawn"),
+    ])
+
+    report = rje.preview()
+
+    assert any("Eligible Co" in label for label in report["eligible"])
+    assert report["not_eligible_count"] == 1
+    assert any("Withdrawn Co" in item["label"] for item in report["ambiguous"])
+
+
+def test_preview_reports_missing_description_separately_from_eligible():
+    storage.save_applied([_applied(company="Thin Co", status="Interview", description="")])
+
+    report = rje.preview()
+
+    assert any("Thin Co" in label for label in report["missing_description"])
+    assert report["needs_embedding"] == []
+
+
+def test_preview_puts_a_fresh_eligible_job_in_needs_embedding():
+    storage.save_applied([_applied(company="Fresh Co", status="Interview")])
+
+    report = rje.preview()
+
+    assert any(job["label"].startswith("Fresh Co") for job in report["needs_embedding"])
+    assert report["cached"] == []
+
+
+def test_preview_treats_a_matching_cached_embedding_as_cached_not_needing_embedding():
+    from src import embedding_text
+
+    record = _applied(company="Cached Co", status="Interview")
+    storage.save_applied([record])
+    text = embedding_text.prepare_text(record)
+    storage.save_reference_embeddings([{
+        "job_key": rje.job_key(record),
+        "company": "Cached Co",
+        "title": "Backend Engineer",
+        "provider": "ollama",
+        "model": ollama_client.DEFAULT_EMBEDDING_MODEL,
+        "dimensions": 3,
+        "text_prep_version": embedding_text.TEXT_PREP_VERSION,
+        "content_hash": embedding_text.content_hash(text),
+        "vector": [0.1, 0.2, 0.3],
+        "generated_at": "2026-01-01T00:00:00+00:00",
+    }])
+
+    report = rje.preview()
+
+    assert any("Cached Co" in label for label in report["cached"])
+    assert report["needs_embedding"] == []
+
+
+def test_preview_treats_a_stale_text_prep_version_as_needing_reembedding():
+    from src import embedding_text
+
+    record = _applied(company="Stale Co", status="Interview")
+    storage.save_applied([record])
+    text = embedding_text.prepare_text(record)
+    storage.save_reference_embeddings([{
+        "job_key": rje.job_key(record),
+        "company": "Stale Co",
+        "title": "Backend Engineer",
+        "provider": "ollama",
+        "model": ollama_client.DEFAULT_EMBEDDING_MODEL,
+        "dimensions": 3,
+        "text_prep_version": embedding_text.TEXT_PREP_VERSION - 1,  # outdated
+        "content_hash": embedding_text.content_hash(text),
+        "vector": [0.1, 0.2, 0.3],
+        "generated_at": "2026-01-01T00:00:00+00:00",
+    }])
+
+    report = rje.preview()
+
+    assert any(job["label"].startswith("Stale Co") for job in report["needs_embedding"])
+    assert report["cached"] == []
+
+
+# --- backfill: caching / resuming ---------------------------------------
+
+def test_backfill_embeds_eligible_jobs_and_persists_them(monkeypatch):
+    storage.save_applied([_applied(company="New Co", status="Interview")])
+    calls = []
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        calls.append(list(texts))
+        return [[1.0, 2.0, 3.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    report = rje.backfill(provider="ollama")
+
+    assert len(calls) == 1
+    assert any("New Co" in label for label in report["newly_embedded"])
+    stored = storage.load_reference_embeddings()
+    assert len(stored) == 1
+    assert stored[0]["company"] == "New Co"
+    assert stored[0]["vector"] == [1.0, 2.0, 3.0]
+    assert stored[0]["dimensions"] == 3
+
+
+def test_backfill_skips_already_cached_jobs_on_a_second_run(monkeypatch):
+    storage.save_applied([_applied(company="Repeat Co", status="Interview")])
+    calls = []
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        calls.append(list(texts))
+        return [[1.0, 2.0, 3.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    rje.backfill(provider="ollama")
+    report_second_run = rje.backfill(provider="ollama")
+
+    assert len(calls) == 1  # the embedding API was never called a second time
+    assert report_second_run["newly_embedded"] == []
+    assert any("Repeat Co" in label for label in report_second_run["cached"])
+
+
+def test_backfill_saves_after_every_batch_not_only_at_the_end(monkeypatch):
+    storage.save_applied([
+        _applied(company="Co A", status="Interview"),
+        _applied(company="Co B", status="Interview"),
+    ])
+    save_call_count = {"n": 0}
+    original_save = storage.save_reference_embeddings
+
+    def counting_save(records):
+        save_call_count["n"] += 1
+        original_save(records)
+
+    monkeypatch.setattr(storage, "save_reference_embeddings", counting_save)
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 2.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    rje.backfill(provider="ollama", batch_size=1)
+
+    assert save_call_count["n"] == 2  # one save per batch, not one at the very end
+
+
+# --- backfill: partial failure / retries --------------------------------
+
+def test_backfill_retries_a_failing_batch_then_marks_it_failed_without_aborting_others(monkeypatch):
+    storage.save_applied([
+        _applied(company="Bad Co", status="Interview", title="Bad Title"),
+        _applied(company="Good Co", status="Interview", title="Good Title"),
+    ])
+    monkeypatch.setattr(rje.time, "sleep", lambda seconds: None)  # don't actually wait in tests
+    attempts = {"n": 0}
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        if any("Bad Title" in t for t in texts):
+            attempts["n"] += 1
+            raise ollama_client.OllamaError("simulated failure")
+        return [[1.0, 2.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    report = rje.backfill(provider="ollama", batch_size=1)
+
+    assert attempts["n"] == rje._MAX_ATTEMPTS  # retried the full budget before giving up
+    assert any("Bad Co" in item["label"] for item in report["failed"])
+    assert any("Good Co" in label for label in report["newly_embedded"])
+    stored_companies = {e["company"] for e in storage.load_reference_embeddings()}
+    assert "Good Co" in stored_companies
+    assert "Bad Co" not in stored_companies
+
+
+# --- data preservation ---------------------------------------------------
+
+def test_backfill_never_mutates_the_original_applied_records(monkeypatch):
+    record = _applied(company="Untouched Co", status="Interview")
+    storage.save_applied([record])
+    before = copy.deepcopy(storage.load_applied())
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 2.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    rje.backfill(provider="ollama")
+
+    assert storage.load_applied() == before

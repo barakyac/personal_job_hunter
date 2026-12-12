@@ -1,6 +1,6 @@
 import pytest
 
-from src import fit_analysis, ollama_client, storage
+from src import fit_analysis, ollama_client, reference_job_similarity, storage
 
 
 def test_build_prompt_includes_resume_and_job_fields():
@@ -55,6 +55,68 @@ def test_analyze_many_updates_records_in_place(monkeypatch):
     assert records[0]["fit_score"] == 8
     assert records[0]["fit_notes"] == "Strong match."
     assert records[1]["fit_score"] == 8
+
+
+def test_build_prompt_includes_similar_jobs_text_when_given():
+    prompt = fit_analysis.build_prompt(
+        "resume", {"company": "Acme"}, "", similar_jobs_text="\nSIMILAR PAST APPLICATIONS:\n- Foo Co: Interview"
+    )
+    assert "SIMILAR PAST APPLICATIONS" in prompt
+    assert "Foo Co: Interview" in prompt
+
+
+def test_analyze_with_posting_text_includes_similar_jobs_found_via_reference_job_similarity(monkeypatch):
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        assert "SIMILAR PAST APPLICATIONS" in user
+        assert "Foo Co" in user
+        return {"score": 8, "notes": "Strong match."}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+    monkeypatch.setattr(
+        reference_job_similarity,
+        "find_similar",
+        lambda job, **kwargs: [{"company": "Foo Co", "title": "Engineer", "outcome": "Interview", "similarity": 0.9}],
+    )
+
+    result = fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "posting text")
+
+    assert "Foo Co" in result["fit_similar_jobs"]
+    assert result["fit_similar_jobs_error"] == ""
+
+
+def test_analyze_with_posting_text_leaves_similar_jobs_empty_when_none_are_found(monkeypatch):
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        assert "SIMILAR PAST APPLICATIONS" not in user
+        return {"score": 8, "notes": "Strong match."}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+    monkeypatch.setattr(reference_job_similarity, "find_similar", lambda job, **kwargs: [])
+
+    result = fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "posting text")
+
+    assert result["fit_similar_jobs"] == ""
+    assert result["fit_similar_jobs_error"] == ""
+
+
+def test_analyze_with_posting_text_surfaces_a_similarity_lookup_failure_without_blocking_scoring(monkeypatch):
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        assert "SIMILAR PAST APPLICATIONS" not in user
+        return {"score": 8, "notes": "Strong match."}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+
+    def failing_find_similar(job, **kwargs):
+        raise ollama_client.OllamaError("ollama is down")
+
+    monkeypatch.setattr(reference_job_similarity, "find_similar", failing_find_similar)
+
+    result = fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "posting text")
+
+    # The fit score itself still succeeds - a down embedding provider degrades
+    # one extra signal, not the whole analysis.
+    assert result["fit_score"] == 8
+    assert result["fit_similar_jobs"] == ""
+    assert "ollama is down" in result["fit_similar_jobs_error"]
 
 
 def test_analyze_with_posting_text_joins_evidence_lists_into_text_fields(monkeypatch):

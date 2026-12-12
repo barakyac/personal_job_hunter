@@ -41,6 +41,21 @@ def test_save_and_load_applied_positions_roundtrip():
     assert storage.load_applied() == records
 
 
+def test_save_and_load_reference_embeddings_roundtrip():
+    records = [{"job_key": "acme||backend engineer", "company": "Acme", "vector": [0.1, 0.2, 0.3]}]
+    storage.save_reference_embeddings(records)
+    assert storage.load_reference_embeddings() == records
+
+
+def test_reference_embeddings_live_in_their_own_embeddings_subdirectory():
+    storage.save_reference_embeddings([{"job_key": "acme||backend engineer"}])
+    assert (storage.data_dir() / "embeddings" / "reference_job_embeddings.json").exists()
+
+
+def test_load_reference_embeddings_missing_file_returns_empty_list():
+    assert storage.load_reference_embeddings() == []
+
+
 def test_load_saved_missing_file_returns_empty_list():
     assert storage.load_saved() == []
 

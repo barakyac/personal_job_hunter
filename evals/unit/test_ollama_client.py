@@ -160,3 +160,73 @@ def test_chat_raises_ollama_error_when_unreachable(monkeypatch):
 
     with pytest.raises(ollama_client.OllamaError, match="Could not reach Ollama"):
         ollama_client.chat([{"role": "user", "content": "Hi"}])
+
+
+class FakeEmbedResponse:
+    def __init__(self, body: dict, status_code: int = 200):
+        self._body = body
+        self.status_code = status_code
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} error")
+
+    def json(self):
+        return self._body
+
+
+def test_embed_returns_one_vector_per_text(monkeypatch):
+    def fake_post(url, json, timeout):
+        return FakeEmbedResponse({"embeddings": [[0.1, 0.2], [0.3, 0.4]]})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    result = ollama_client.embed(["job one", "job two"])
+
+    assert result == [[0.1, 0.2], [0.3, 0.4]]
+
+
+def test_embed_sends_expected_payload(monkeypatch):
+    captured = {}
+
+    def fake_post(url, json, timeout):
+        captured["url"] = url
+        captured["json"] = json
+        return FakeEmbedResponse({"embeddings": [[0.1]]})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    ollama_client.embed(["job one"], model="nomic-embed-text")
+
+    assert captured["url"] == ollama_client.EMBED_URL
+    assert captured["json"] == {"model": "nomic-embed-text", "input": ["job one"]}
+
+
+def test_embed_raises_ollama_error_when_unreachable(monkeypatch):
+    def fake_post(url, json, timeout):
+        raise requests.ConnectionError("connection refused")
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    with pytest.raises(ollama_client.OllamaError, match="Could not reach Ollama"):
+        ollama_client.embed(["job one"])
+
+
+def test_embed_raises_ollama_error_when_vector_count_does_not_match_input(monkeypatch):
+    def fake_post(url, json, timeout):
+        return FakeEmbedResponse({"embeddings": [[0.1, 0.2]]})  # only one vector for two texts
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    with pytest.raises(ollama_client.OllamaError, match="unexpected embeddings response"):
+        ollama_client.embed(["job one", "job two"])
+
+
+def test_embed_raises_ollama_error_when_embeddings_key_is_missing(monkeypatch):
+    def fake_post(url, json, timeout):
+        return FakeEmbedResponse({"error": "model not found"})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    with pytest.raises(ollama_client.OllamaError, match="unexpected embeddings response"):
+        ollama_client.embed(["job one"])

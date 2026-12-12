@@ -1,0 +1,171 @@
+from src import ollama_client, storage
+from src import reference_job_embeddings as rje
+from src import reference_job_similarity as rjs
+
+_LONG_DESCRIPTION = (
+    "We are hiring a senior backend engineer to own our core payments platform, "
+    "designing APIs and leading reliability work across the team."
+)
+
+_OTHER_DESCRIPTION = (
+    "We need a frontend designer skilled in Figma and user research to lead our "
+    "design system work across every product surface."
+)
+
+
+def _applied(company="Acme", title="Backend Engineer", status="Interview", description=_LONG_DESCRIPTION, **extra):
+    record = {"company": company, "title": title, "status": status, "link": "", "description": description}
+    record.update(extra)
+    return record
+
+
+def _cached_entry(record, vector, provider="ollama", model=None):
+    from src import embedding_text
+
+    text = embedding_text.prepare_text(record)
+    return {
+        "job_key": rje.job_key(record),
+        "company": record["company"],
+        "title": record["title"],
+        "provider": provider,
+        "model": model or ollama_client.DEFAULT_EMBEDDING_MODEL,
+        "dimensions": len(vector),
+        "text_prep_version": embedding_text.TEXT_PREP_VERSION,
+        "content_hash": embedding_text.content_hash(text),
+        "vector": vector,
+        "generated_at": "2026-01-01T00:00:00+00:00",
+    }
+
+
+def _stub_embed(monkeypatch, fake_embed):
+    monkeypatch.setattr(ollama_client, "embed", fake_embed)
+    monkeypatch.setitem(rjs.PROVIDERS["ollama"], "embed", fake_embed)
+
+
+def test_find_similar_returns_nothing_when_the_candidate_text_is_too_short():
+    record = _applied(description="")
+    result = rjs.find_similar(record)
+    assert result == []
+
+
+def test_find_similar_returns_nothing_when_no_cached_embeddings_exist(monkeypatch):
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        raise AssertionError("embed() should never be called with no candidates to compare against")
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    result = rjs.find_similar(_applied())
+    assert result == []
+
+
+def test_find_similar_excludes_the_record_being_scored_by_job_key(monkeypatch):
+    record = _applied(company="Acme", title="Backend Engineer")
+    storage.save_reference_embeddings([_cached_entry(record, [1.0, 0.0])])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    assert rjs.find_similar(record) == []
+
+
+def test_find_similar_filters_out_candidates_below_the_similarity_threshold(monkeypatch):
+    unrelated = _applied(company="Globex", title="Frontend Designer", description=_OTHER_DESCRIPTION)
+    storage.save_reference_embeddings([_cached_entry(unrelated, [0.0, 1.0])])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]  # orthogonal to the cached vector -> similarity 0.0
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    assert rjs.find_similar(_applied(company="Acme"), min_similarity=0.75) == []
+
+
+def test_find_similar_returns_a_match_above_threshold_with_its_outcome(monkeypatch):
+    reference = _applied(company="Initech", title="Payments Engineer", status="Interview")
+    storage.save_applied([reference])
+    storage.save_reference_embeddings([_cached_entry(reference, [1.0, 0.0])])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[0.9, 0.1]]  # close to the cached vector
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    results = rjs.find_similar(_applied(company="Acme"), min_similarity=0.75)
+
+    assert len(results) == 1
+    assert results[0]["company"] == "Initech"
+    assert "Interview" in results[0]["outcome"]
+    assert 0.0 < results[0]["similarity"] <= 1.0
+
+
+def test_find_similar_reports_unknown_outcome_when_the_applied_record_is_gone(monkeypatch):
+    reference = _applied(company="Initech", title="Payments Engineer")
+    storage.save_reference_embeddings([_cached_entry(reference, [1.0, 0.0])])
+    # No matching record in applied_positions.json - e.g. it was deleted after embedding.
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    results = rjs.find_similar(_applied(company="Acme"), min_similarity=0.75)
+
+    assert results[0]["outcome"] == "unknown outcome"
+
+
+def test_find_similar_sorts_by_similarity_and_respects_top_k(monkeypatch):
+    close = _applied(company="Close Co", title="Backend Engineer")
+    closer = _applied(company="Closer Co", title="Backend Engineer")
+    storage.save_reference_embeddings([
+        _cached_entry(close, [0.8, 0.6]),
+        _cached_entry(closer, [1.0, 0.0]),
+    ])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    results = rjs.find_similar(_applied(company="Acme"), top_k=1, min_similarity=0.5)
+
+    assert len(results) == 1
+    assert results[0]["company"] == "Closer Co"
+
+
+def test_find_similar_ignores_cached_embeddings_from_a_different_provider_or_model(monkeypatch):
+    reference = _applied(company="Initech", title="Payments Engineer")
+    storage.save_reference_embeddings([_cached_entry(reference, [1.0, 0.0], model="some-other-model")])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    assert rjs.find_similar(_applied(company="Acme"), min_similarity=0.75) == []
+
+
+def test_find_similar_rejects_an_unknown_provider():
+    try:
+        rjs.find_similar(_applied(), provider="not-a-real-provider")
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+
+
+def test_find_similar_propagates_the_providers_own_error_instead_of_swallowing_it(monkeypatch):
+    storage.save_reference_embeddings([_cached_entry(_applied(company="Initech"), [1.0, 0.0])])
+
+    def failing_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        raise ollama_client.OllamaError("ollama is down")
+
+    _stub_embed(monkeypatch, failing_embed)
+
+    try:
+        rjs.find_similar(_applied(company="Acme"), min_similarity=0.75)
+        raised = False
+    except ollama_client.OllamaError:
+        raised = True
+    assert raised

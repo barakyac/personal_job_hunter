@@ -42,6 +42,23 @@ LinkedIn and other JS-heavy/login-gated sites) and hand that text to Ollama.
    whether the score was based on the real posting or just the saved
    metadata - the full notes are also visible on the Personal Work Info tab.
 
+## Similar past applications
+
+Scoring also looks up past reference-job embeddings (built by the
+`embed-reference-jobs` skill, stored in
+`data/embeddings/reference_job_embeddings.json`) via
+`src/reference_job_similarity.find_similar()`, using local Ollama
+(`nomic-embed-text`, v1.5). When one or more past applications score above
+the similarity threshold, their company/title/outcome is added to the
+prompt as a calibration-only note - never as evidence about the current
+posting's own requirements - and saved onto the record as `fit_similar_jobs`
+(visible in the "Why you match"/fit-detail views). If no reference
+embeddings exist yet, or the embedding call fails, this is skipped
+silently and scoring proceeds as before - mention it in your report only if
+`fit_similar_jobs_error` came back non-empty, so the user knows to check
+Ollama/the reference embeddings rather than assume there was nothing
+similar.
+
 ## Batch mode
 
 If the user asks to analyze "all saved jobs" or "everything in First Call",

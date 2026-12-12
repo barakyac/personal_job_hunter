@@ -229,6 +229,7 @@ def save_to_saved_jobs(record: dict, force: bool = False) -> bool:
         "fit_required_gaps": match.get("fit_required_gaps", ""),
         "fit_preferred_gaps": match.get("fit_preferred_gaps", ""),
         "fit_unknowns": match.get("fit_unknowns", ""),
+        "fit_similar_jobs": match.get("fit_similar_jobs", ""),
         "required_years_min": match.get("required_years_min"),
     })
     storage.save_saved(saved)
@@ -314,6 +315,7 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
         "fit_required_gaps": source.get("fit_required_gaps", ""),
         "fit_preferred_gaps": source.get("fit_preferred_gaps", ""),
         "fit_unknowns": source.get("fit_unknowns", ""),
+        "fit_similar_jobs": source.get("fit_similar_jobs", ""),
         "required_years_min": source.get("required_years_min"),
     })
     storage.save_applied(applied)

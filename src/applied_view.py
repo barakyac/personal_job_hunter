@@ -42,6 +42,7 @@ def render(show_header: bool = True) -> None:
             "fit_required_gaps": st.column_config.TextColumn("Required Gaps", width="large"),
             "fit_preferred_gaps": st.column_config.TextColumn("Preferred Gaps", width="large"),
             "fit_unknowns": st.column_config.TextColumn("Not Mentioned In Resume", width="large"),
+            "fit_similar_jobs": st.column_config.TextColumn("Similar Past Applications", width="large"),
         },
     )
 

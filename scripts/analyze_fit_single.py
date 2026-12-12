@@ -62,6 +62,10 @@ def main() -> None:
 
     print(f"score={result['fit_score']}")
     print(result["fit_notes"])
+    if result.get("fit_similar_jobs"):
+        print(result["fit_similar_jobs"])
+    if result.get("fit_similar_jobs_error"):
+        print(f"(similar-jobs lookup failed: {result['fit_similar_jobs_error']})")
 
 
 if __name__ == "__main__":
