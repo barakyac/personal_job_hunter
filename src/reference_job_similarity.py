@@ -168,6 +168,12 @@ def find_similar(
                 "title": entry.get("title", ""),
                 "outcome": _outcome_label(applied_record) if applied_record else "unknown outcome",
                 "similarity": similarity,
+                # Raw status/rejected_from_stage, not the human-readable
+                # `outcome` text above - src/embedding_fit_score.py derives
+                # its own numeric outcome quality straight from these
+                # instead of re-parsing the formatted label.
+                "status": applied_record.get("status", "") if applied_record else "",
+                "rejected_from_stage": applied_record.get("rejected_from_stage", "") if applied_record else "",
             }
         )
 

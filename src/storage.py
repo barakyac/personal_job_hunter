@@ -187,6 +187,12 @@ MATCHED_COLUMNS = [
     "company", "title", "link", "location", "salary", "source", "source_detail",
     "date_found", "match_status", "posting_status", "posting_checked_at",
     "description", "fit_score", "fit_notes", *FIT_DETAIL_COLUMNS, "required_years_min",
+    # Matching-Jobs-only: the independent embedding-similarity score (see
+    # src/embedding_fit_score.py). Deliberately not part of FIT_DETAIL_
+    # COLUMNS - that list is carried bucket-to-bucket by save_to_saved_jobs/
+    # apply_to_applied_jobs, and this score is specific to the Matching Jobs
+    # scoring pass, not a Saved/Applied field.
+    "embedding_fit_score", "embedding_fit_similar_count", "embedding_fit_score_error",
 ]
 
 DEFAULT_MATCH_PROFILE = {
@@ -395,7 +401,7 @@ def find_record_index(records: list[dict], company: str, title: str = "", link: 
     return None
 
 
-NUMERIC_COLUMNS = {"fit_score", "required_years_min"}
+NUMERIC_COLUMNS = {"fit_score", "required_years_min", "embedding_fit_score", "embedding_fit_similar_count"}
 
 # Text columns whose missing/blank value should default to something other
 # than "" - e.g. a record saved before posting_status existed, or added via

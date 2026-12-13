@@ -33,6 +33,16 @@ def _fit_explanation_dialog(record: dict) -> None:
     score = record.get("fit_score")
     if score not in (None, ""):
         st.markdown(f"Fit score: **{score}**/10")
+    embed_score = record.get("embedding_fit_score")
+    if embed_score not in (None, ""):
+        similar_n = record.get("embedding_fit_similar_count") or 0
+        st.markdown(
+            f"Embedding fit score: **{embed_score}**/10 "
+            f"_(from {similar_n} similar past application{'s' if similar_n != 1 else ''}, independent of the "
+            f"score above)_"
+        )
+    elif record.get("embedding_fit_score_error"):
+        st.caption(f"Embedding fit score unavailable: {record['embedding_fit_score_error']}")
     st.markdown(_preformatted(record.get("fit_notes") or ""), unsafe_allow_html=True)
     sections = [
         ("Matches", record.get("fit_matched")),
@@ -340,6 +350,32 @@ def _score(targets: list[dict]) -> None:
         st.success(f"Scored {scored} of {len(targets)} match(es).")
 
 
+def _score_embedding(targets: list[dict]) -> None:
+    if not targets:
+        st.info("Every match already has an embedding fit score.")
+        return
+    progress = st.progress(0.0)
+    status_box = st.empty()
+
+    def on_progress(n, total, job):
+        status_box.text(f"Computing embedding fit score for {job.get('company', '?')} - {job.get('title', '')}...")
+        progress.progress(n / max(total, 1))
+
+    try:
+        errors, scored = job_matching.score_embedding_only(targets, on_progress=on_progress)
+    except OSError as exc:
+        progress.empty()
+        status_box.empty()
+        st.error(f"Could not save scores: {exc}")
+        return
+    progress.empty()
+    status_box.empty()
+    for error in errors:
+        st.warning(error)
+    if scored:
+        st.success(f"Computed embedding fit score for {scored} of {len(targets)} match(es).")
+
+
 def _fit_tier(score) -> str:
     """Presentational only - buckets a score into a color tier for the
     clickable score button. Never used for filtering/sorting/scoring."""
@@ -360,9 +396,10 @@ def _render_card(record: dict) -> None:
     with st.container(border=True, key=f"jh-match-card-{key}"):
         with st.container(key=f"jh-match-row-{key}"):
             cols = st.columns(
-                [0.35, 4.0, 0.8, 1.7, 1.6, 1.6, 0.6, 2.0, 0.6], gap="small", vertical_alignment="center"
+                [0.35, 4.0, 0.8, 0.8, 1.7, 1.6, 1.6, 0.6, 2.0, 0.6], gap="small", vertical_alignment="center"
             )
-            icon_col, info_col, score_col, why_col, desc_col, open_col, save_col, apply_col, dismiss_col = cols
+            (icon_col, info_col, score_col, embed_score_col, why_col, desc_col, open_col,
+             save_col, apply_col, dismiss_col) = cols
             with icon_col:
                 st.markdown(layout.company_mark(record.get("company", "")), unsafe_allow_html=True)
             with info_col:
@@ -396,6 +433,18 @@ def _render_card(record: dict) -> None:
                             _fit_explanation_dialog(record)
                 else:
                     st.caption("Not scored")
+            with embed_score_col:
+                embed_score = record.get("embedding_fit_score")
+                if embed_score not in (None, ""):
+                    with st.container(key=f"jh-match-embed-score-{_fit_tier(embed_score)}-{key}"):
+                        if st.button(
+                            f"{embed_score}/10", key=f"match_embed_score_open_{key}",
+                            help="Embedding fit score - based on similar past applications, independent "
+                                 "of the fit score above",
+                        ):
+                            _fit_explanation_dialog(record)
+                elif record.get("embedding_fit_score_error"):
+                    st.caption("⚠️", help=f"Embedding fit score unavailable: {record['embedding_fit_score_error']}")
             with why_col:
                 if record.get("fit_notes"):
                     if st.button(
@@ -480,7 +529,7 @@ def _render_card(record: dict) -> None:
                                 st.error("Couldn't find this match anymore - it may have been removed.")
 
 
-def _render_header(profile: dict, unscored: list[dict]) -> None:
+def _render_header(profile: dict, unscored: list[dict], missing_embedding: list[dict]) -> None:
     title_col, actions_col = st.columns([2.2, 3], vertical_alignment="center")
     with title_col:
         st.markdown('<div class="jh-page-title">Matching Jobs</div>', unsafe_allow_html=True)
@@ -510,6 +559,16 @@ def _render_header(profile: dict, unscored: list[dict]) -> None:
                     "LinkedIn recommendations: ask Claude to *find matching jobs*. It browses LinkedIn in "
                     "your Chrome and adds them here."
                 )
+        embed_col, _spacer_col = st.columns([2.4, 2.5], vertical_alignment="center")
+        with embed_col:
+            if st.button(
+                f"Compute embedding fit scores ({len(missing_embedding)})", key="match_score_embedding_btn",
+                use_container_width=True, disabled=not missing_embedding,
+                help="Fills in the independent embedding-similarity score (src/embedding_fit_score.py) for "
+                     "matches that don't have one yet - e.g. scored before this signal existed. No LLM call, "
+                     "just an embedding lookup against past applications.",
+            ):
+                _score_embedding(missing_embedding)
 
 
 def render() -> None:
@@ -525,8 +584,12 @@ def render() -> None:
         matches = storage.load_matched()
         unscored = [r for r in matches if r.get("match_status", storage.MATCH_STATUS_NEW) == storage.MATCH_STATUS_NEW
                     and r.get("fit_score") in (None, "")]
+        missing_embedding = [
+            r for r in matches if r.get("match_status", storage.MATCH_STATUS_NEW) == storage.MATCH_STATUS_NEW
+            and r.get("embedding_fit_score") in (None, "")
+        ]
 
-        _render_header(profile, unscored)
+        _render_header(profile, unscored, missing_embedding)
         _render_profile_editor(profile)
 
         # Re-read: the Scan/Search buttons in _render_header just ran above,

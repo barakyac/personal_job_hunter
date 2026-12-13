@@ -221,6 +221,27 @@ def test_find_similar_returns_a_match_above_threshold_with_its_outcome(monkeypat
     assert 0.0 < results[0]["similarity"] <= 1.0
 
 
+def test_find_similar_also_returns_raw_status_and_rejected_from_stage(monkeypatch):
+    # src/embedding_fit_score.py derives its own numeric outcome quality
+    # straight from these raw fields, not by re-parsing the formatted
+    # `outcome` label - regression guard for that contract.
+    reference = _applied(
+        company="Initech", title="Payments Engineer", status="Rejected", rejected_from_stage="Interview",
+    )
+    storage.save_applied([reference])
+    storage.save_reference_embeddings([_cached_entry(reference, [1.0, 0.0])])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[0.9, 0.1]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    results = rjs.find_similar(_applied(company="Acme"), min_similarity=0.75)
+
+    assert results[0]["status"] == "Rejected"
+    assert results[0]["rejected_from_stage"] == "Interview"
+
+
 def test_find_similar_reports_unknown_outcome_when_the_applied_record_is_gone(monkeypatch):
     reference = _applied(company="Initech", title="Payments Engineer")
     storage.save_reference_embeddings([_cached_entry(reference, [1.0, 0.0])])
@@ -234,6 +255,8 @@ def test_find_similar_reports_unknown_outcome_when_the_applied_record_is_gone(mo
     results = rjs.find_similar(_applied(company="Acme"), min_similarity=0.75)
 
     assert results[0]["outcome"] == "unknown outcome"
+    assert results[0]["status"] == ""
+    assert results[0]["rejected_from_stage"] == ""
 
 
 def test_find_similar_sorts_by_similarity_and_respects_top_k(monkeypatch):

@@ -4,7 +4,10 @@ from datetime import date
 import pytest
 
 from scripts import add_match, list_tracked, set_company_careers_url, update_posting_status
-from src import fit_analysis, gmail_client, job_extract, job_matching, job_search_client, ollama_client, storage
+from src import (
+    embedding_fit_score, fit_analysis, gmail_client, job_extract, job_matching, job_search_client, ollama_client,
+    storage,
+)
 
 
 def _job(**overrides):
@@ -1014,6 +1017,109 @@ def test_score_matches_writes_scores_and_reports_errors(monkeypatch):
     assert scored == 1
     scores = {r["company"]: r["fit_score"] for r in storage.load_matched()}
     assert scores == {"Acme": 9, "Broken": None}
+
+
+def test_score_matches_also_writes_the_independent_embedding_fit_score(monkeypatch):
+    storage.save_resume("Backend engineer, Python")
+    monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None: {"fit_score": 9, "fit_notes": "ok"})
+    monkeypatch.setattr(
+        embedding_fit_score, "compute", lambda record, **kw: {"score": 7.5, "similar_count": 3, "error": ""}
+    )
+    job_matching.add_candidates([_job()], "src")
+
+    errors, scored = job_matching.score_matches(storage.load_matched())
+
+    assert errors == [] and scored == 1
+    record = storage.load_matched()[0]
+    assert record["embedding_fit_score"] == 7.5
+    assert record["embedding_fit_similar_count"] == 3
+    assert record["embedding_fit_score_error"] == ""
+
+
+def test_score_matches_recomputes_the_embedding_fit_score_every_run(monkeypatch):
+    # "Every time, including re-scoring" - a stale embedding_fit_score from
+    # an earlier pass must not be left in place once a fresher value exists.
+    storage.save_resume("Backend engineer, Python")
+    monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None: {"fit_score": 9, "fit_notes": "ok"})
+    monkeypatch.setattr(
+        embedding_fit_score, "compute", lambda record, **kw: {"score": 4.0, "similar_count": 1, "error": ""}
+    )
+    job_matching.add_candidates([_job()], "src")
+    assert storage.load_matched()[0]["embedding_fit_score"] == 4.0
+
+    monkeypatch.setattr(
+        embedding_fit_score, "compute", lambda record, **kw: {"score": 9.0, "similar_count": 5, "error": ""}
+    )
+    job_matching.score_matches(storage.load_matched())
+
+    assert storage.load_matched()[0]["embedding_fit_score"] == 9.0
+
+
+def test_score_matches_does_not_fail_the_record_when_only_the_embedding_score_errors(monkeypatch):
+    storage.save_resume("Backend engineer, Python")
+    monkeypatch.setattr(fit_analysis, "analyze", lambda resume, job, model=None: {"fit_score": 9, "fit_notes": "ok"})
+    monkeypatch.setattr(
+        embedding_fit_score, "compute", lambda record, **kw: {"score": None, "similar_count": 0, "error": "down"}
+    )
+    job_matching.add_candidates([_job()], "src")
+
+    errors, scored = job_matching.score_matches(storage.load_matched())
+
+    assert scored == 1
+    assert any("embedding fit score failed - down" in e for e in errors)
+    record = storage.load_matched()[0]
+    assert record["embedding_fit_score"] == ""
+    assert record["embedding_fit_score_error"] == "down"
+
+
+def test_score_embedding_only_backfills_a_match_that_already_has_a_fit_score(monkeypatch):
+    # The gap this closes: score_matches only ever targets matches still
+    # missing a fit_score, so a match scored before embedding_fit_score
+    # existed has no route back to pick it up - score_embedding_only is
+    # that route, without redoing the LLM analysis.
+    storage.save_matched([_job(fit_score=9, fit_notes="already scored")])
+    monkeypatch.setattr(
+        embedding_fit_score, "compute", lambda record, **kw: {"score": 6.5, "similar_count": 2, "error": ""}
+    )
+
+    def fail_if_called(resume, job, model=None):
+        raise AssertionError("score_embedding_only must never re-run the LLM fit analysis")
+
+    monkeypatch.setattr(fit_analysis, "analyze", fail_if_called)
+
+    errors, scored = job_matching.score_embedding_only(storage.load_matched())
+
+    assert errors == [] and scored == 1
+    record = storage.load_matched()[0]
+    assert record["fit_score"] == 9  # untouched
+    assert record["embedding_fit_score"] == 6.5
+    assert record["embedding_fit_similar_count"] == 2
+
+
+def test_score_embedding_only_reports_a_failure_without_raising(monkeypatch):
+    storage.save_matched([_job()])
+    monkeypatch.setattr(
+        embedding_fit_score, "compute", lambda record, **kw: {"score": None, "similar_count": 0, "error": "down"}
+    )
+
+    errors, scored = job_matching.score_embedding_only(storage.load_matched())
+
+    assert scored == 1
+    assert any("embedding fit score failed - down" in e for e in errors)
+
+
+def test_score_embedding_only_reports_a_record_removed_mid_batch(monkeypatch):
+    storage.save_matched([_job()])
+    target = storage.load_matched()[0]
+    monkeypatch.setattr(
+        embedding_fit_score, "compute", lambda record, **kw: {"score": 7.0, "similar_count": 1, "error": ""}
+    )
+    storage.save_matched([])  # simulate the record disappearing mid-batch
+
+    errors, scored = job_matching.score_embedding_only([target])
+
+    assert scored == 0
+    assert len(errors) == 1 and "no longer in Matching Jobs" in errors[0]
 
 
 def test_score_matches_reports_an_error_when_the_record_is_gone_by_write_time(monkeypatch):

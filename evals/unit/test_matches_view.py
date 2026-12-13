@@ -146,6 +146,50 @@ def test_why_you_match_dialog_shows_evidence_backed_sections():
     assert "Foo Co - Engineer: Interview" in text
 
 
+def test_embedding_fit_score_button_shown_only_when_present():
+    storage.save_matched([
+        {"company": "Scored", "title": "Backend", "link": "https://scored.example",
+         "source": storage.MATCH_SOURCE_GMAIL, "match_status": storage.MATCH_STATUS_NEW, "fit_score": 7,
+         "embedding_fit_score": 6.5, "embedding_fit_similar_count": 2},
+        {"company": "Unscored", "title": "Backend", "link": "https://unscored.example",
+         "source": storage.MATCH_SOURCE_GMAIL, "match_status": storage.MATCH_STATUS_NEW, "fit_score": 7},
+    ])
+    at = AppTest.from_function(_render).run()
+    assert not at.exception
+    buttons = [b for b in at.button if b.key and b.key.startswith("match_embed_score_open_")]
+    assert len(buttons) == 1
+    assert buttons[0].label == "6.5/10"
+
+
+def test_embedding_fit_score_error_shown_as_a_caption_when_no_score():
+    storage.save_matched([{
+        "company": "Failed", "title": "Backend", "link": "https://failed.example",
+        "source": storage.MATCH_SOURCE_GMAIL, "match_status": storage.MATCH_STATUS_NEW, "fit_score": 7,
+        "embedding_fit_score_error": "ollama is down",
+    }])
+    at = AppTest.from_function(_render).run()
+    assert not at.exception
+    assert not any(b.key and b.key.startswith("match_embed_score_open_") for b in at.button)
+
+
+def test_why_you_match_dialog_shows_the_embedding_fit_score_as_an_independent_signal():
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": 9,
+        "embedding_fit_score": 6.5, "embedding_fit_similar_count": 2,
+    }])
+    at = AppTest.from_function(_render).run()
+    button = next(b for b in at.button if b.key and b.key.startswith("match_score_open_"))
+    at = button.click().run()
+
+    assert not at.exception
+    text = "\n".join(m.value for m in at.markdown)
+    assert "Embedding fit score" in text
+    assert "6.5" in text
+    assert "2 similar past applications" in text
+    assert "independent of the score above" in text
+
+
 def test_card_shows_closed_posting_status():
     storage.save_matched([{
         "company": "Gone Corp", "title": "Backend", "link": "https://gone-corp.example",
@@ -655,3 +699,44 @@ def test_card_escapes_html_in_scraped_fields():
     assert "<b>Acme</b> & Co" not in html_blob
     assert "&lt;script&gt;" in html_blob
     assert "&lt;b&gt;Acme&lt;/b&gt; &amp; Co" in html_blob
+
+
+def test_compute_embedding_fit_scores_button_disabled_when_nothing_is_missing():
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": 9,
+        "embedding_fit_score": 6.5,
+    }])
+    at = AppTest.from_function(_render).run()
+    assert not at.exception
+    button = next(b for b in at.button if b.key == "match_score_embedding_btn")
+    assert button.disabled
+    assert button.label == "Compute embedding fit scores (0)"
+
+
+def test_compute_embedding_fit_scores_button_backfills_a_match_missing_only_that_score(monkeypatch):
+    from src import embedding_fit_score, fit_analysis
+
+    storage.save_matched([{
+        "company": "High", "title": "Backend", "link": "https://high.example",
+        "source": storage.MATCH_SOURCE_LINKEDIN, "match_status": storage.MATCH_STATUS_NEW, "fit_score": 9,
+    }])
+
+    def fail_if_called(resume, job, model=None):
+        raise AssertionError("must not re-run the LLM fit analysis")
+
+    monkeypatch.setattr(fit_analysis, "analyze", fail_if_called)
+    monkeypatch.setattr(
+        embedding_fit_score, "compute", lambda record, **kw: {"score": 6.5, "similar_count": 2, "error": ""}
+    )
+
+    at = AppTest.from_function(_render).run()
+    button = next(b for b in at.button if b.key == "match_score_embedding_btn")
+    assert button.label == "Compute embedding fit scores (1)"
+    at = button.click().run()
+
+    assert not at.exception
+    assert any("Computed embedding fit score for 1 of 1 match(es)" in s.value for s in at.success)
+    record = storage.load_matched()[0]
+    assert record["embedding_fit_score"] == 6.5
+    assert record["fit_score"] == 9

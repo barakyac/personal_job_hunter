@@ -44,7 +44,7 @@ Jobs, so it has no reason to go through this module's wrapper.
 
 import datetime as dt
 
-from src import fit_analysis, gmail_client, job_extract, ollama_client, storage
+from src import embedding_fit_score, fit_analysis, gmail_client, job_extract, ollama_client, storage
 from src.job_ingestion_services import JobIngestionService
 
 _ingestion_service = JobIngestionService()
@@ -331,6 +331,49 @@ def apply_to_applied_jobs(record: dict, force: bool = False) -> bool:
     return True
 
 
+def _score_embedding_for(records: list[dict], idx: int, target: dict) -> str | None:
+    """Computes the independent embedding-similarity score (src/
+    embedding_fit_score.py) for `target` and writes it onto records[idx] in
+    place. Returns an error message to report (never raised) on failure,
+    or None - shared by score_matches (which also writes an LLM fit_score)
+    and score_embedding_only (which writes only this)."""
+    embed_result = embedding_fit_score.compute(target)
+    records[idx]["embedding_fit_score"] = embed_result["score"] if embed_result["score"] is not None else ""
+    records[idx]["embedding_fit_similar_count"] = embed_result["similar_count"]
+    records[idx]["embedding_fit_score_error"] = embed_result["error"]
+    if embed_result["error"]:
+        return f"{target.get('company', '?')}: embedding fit score failed - {embed_result['error']}"
+    return None
+
+
+def score_embedding_only(records_to_score: list[dict], on_progress=None) -> tuple[list[str], int]:
+    """Computes/refreshes just the independent embedding-similarity score
+    for each given match, without re-running the LLM fit_score - no resume
+    needed, no Ollama chat call. score_matches only ever targets matches
+    still missing a fit_score, so a match scored before this signal
+    existed (or re-scored since by some other path) has no route back to
+    pick this signal up on its own without this - callers use this for
+    exactly that backfill, over whichever matches are missing an
+    embedding_fit_score. Returns (error messages, count actually scored),
+    same contract as score_matches."""
+    errors = []
+    scored = 0
+    for n, target in enumerate(records_to_score):
+        if on_progress:
+            on_progress(n, len(records_to_score), target)
+        records = storage.load_matched()
+        idx = _find_index(records, target)
+        if idx is None:
+            errors.append(f"{target.get('company', '?')}: no longer in Matching Jobs - skipped")
+            continue
+        embed_error = _score_embedding_for(records, idx, target)
+        storage.save_matched(records)
+        if embed_error:
+            errors.append(embed_error)
+        scored += 1
+    return errors, scored
+
+
 def score_matches(
     records_to_score: list[dict], on_progress=None, model: str = ollama_client.DEFAULT_MODEL
 ) -> tuple[list[str], int]:
@@ -340,7 +383,15 @@ def score_matches(
     the count is tracked separately from len(records_to_score) - len(errors)
     because the no-resume case returns a single error for the whole batch
     without attempting any record, so that arithmetic would otherwise count
-    every unattempted record as scored."""
+    every unattempted record as scored.
+
+    Also (re)computes the independent embedding-similarity score (src/
+    embedding_fit_score.py) for every target, every time this runs - even
+    one that already has one from an earlier pass. It's a second, separate
+    signal from the LLM-based fit_score above, so a failure computing it
+    is reported as a warning but never counted as a scoring failure for
+    this record - fit_score having been written successfully is what
+    `scored` means here."""
     resume_text = storage.load_resume()
     if not resume_text.strip():
         return ["Add your resume on the Profile page first - fit is scored against it."], 0
@@ -365,10 +416,13 @@ def score_matches(
             errors.append(f"{target.get('company', '?')}: no longer in Matching Jobs - skipped")
             continue
         records[idx].update(result)
-        storage.save_matched(records)
         if result.get("fit_similar_jobs_error"):
             errors.append(f"{target.get('company', '?')}: similar-past-applications lookup failed - "
                           f"{result['fit_similar_jobs_error']}")
+        embed_error = _score_embedding_for(records, idx, target)
+        storage.save_matched(records)
+        if embed_error:
+            errors.append(embed_error)
         scored += 1
     return errors, scored
 
