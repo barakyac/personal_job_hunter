@@ -212,12 +212,34 @@ def test_analyze_with_posting_text_surfaces_an_openai_similarity_lookup_failure_
     assert "OPENAI_API_KEY" in result["fit_similar_jobs_error"]
 
 
-def test_analyze_with_posting_text_surfaces_a_corrupted_cache_file_without_blocking_scoring(monkeypatch):
+def test_analyze_with_posting_text_surfaces_an_embedding_lookup_failure_without_blocking_scoring(monkeypatch):
+    # The provider returning an empty/zero-vector embedding for the job
+    # being scored is a non-fatal, expected failure (EmbeddingLookupError) -
+    # degrades this one extra signal rather than the whole fit score.
+    def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
+        return {"score": 8, "notes": "Strong match."}
+
+    monkeypatch.setattr(ollama_client, "chat_json", fake_chat_json)
+
+    def failing_find_similar(job, **kwargs):
+        raise reference_job_similarity.EmbeddingLookupError("ollama returned an empty embedding")
+
+    monkeypatch.setattr(reference_job_similarity, "find_similar", failing_find_similar)
+
+    result = fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "posting text")
+
+    assert result["fit_score"] == 8
+    assert "fit_similar_jobs" not in result
+    assert "empty embedding" in result["fit_similar_jobs_error"]
+
+
+def test_analyze_with_posting_text_lets_a_corrupted_cache_file_propagate_instead_of_blocking_silently(monkeypatch):
     # Regression guard: storage.load_reference_embeddings()/load_applied()
-    # raise RuntimeError (by design) on a corrupted/truncated JSON file.
-    # _similar_jobs_section's docstring promises this never blocks scoring
-    # - it used to only catch OllamaError/OpenAIError, so this would have
-    # escaped and crashed the whole analyze() call instead.
+    # raise plain RuntimeError (by design) on a corrupted/truncated JSON
+    # file - a real data-loss problem, not an ordinary lookup miss. Catching
+    # it here and reporting it via fit_similar_jobs_error would mask that
+    # corruption from every real UI call site, none of which surface that
+    # field - so it must propagate instead of being silently absorbed.
     def fake_chat_json(system, user, model=ollama_client.DEFAULT_MODEL):
         return {"score": 8, "notes": "Strong match."}
 
@@ -228,11 +250,8 @@ def test_analyze_with_posting_text_surfaces_a_corrupted_cache_file_without_block
 
     monkeypatch.setattr(reference_job_similarity, "find_similar", failing_find_similar)
 
-    result = fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "posting text")
-
-    assert result["fit_score"] == 8
-    assert "fit_similar_jobs" not in result
-    assert "corrupted" in result["fit_similar_jobs_error"]
+    with pytest.raises(RuntimeError, match="corrupted"):
+        fit_analysis.analyze_with_posting_text("resume", {"company": "Acme"}, "posting text")
 
 
 def test_analyze_with_posting_text_preserves_a_previously_stored_similar_jobs_value_on_lookup_failure(monkeypatch):

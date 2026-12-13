@@ -34,11 +34,15 @@ def _similar_jobs_section(job: dict, posting_text: str = "") -> tuple[str, str, 
     error) - two different renderings of the same bullets, because
     prompt_text's model-directed preamble ("judge this posting strictly on
     its own text above") only makes sense inlined in the LLM prompt, not
-    shown to a user in a column/tooltip/dialog. A failed embedding call or
-    a corrupted embeddings/applied cache file never blocks scoring: it's
-    reported back via `error` instead of raising, so one down provider or
-    one damaged cache degrades this one extra signal rather than the whole
-    fit score.
+    shown to a user in a column/tooltip/dialog. A failed embedding call, or
+    the provider returning an empty/zero-vector embedding, never blocks
+    scoring: it's reported back via `error` instead of raising, so one down
+    provider degrades this one extra signal rather than the whole fit score.
+    A corrupted embeddings/applied cache file is a different, more serious
+    problem - that raises plain RuntimeError (from storage._load()) and is
+    deliberately allowed to propagate instead of being silently absorbed
+    here, since a cached call site swallowing it would otherwise mask real
+    data loss in the user's own application records.
 
     `posting_text` is the same text already fetched for scoring (e.g. by
     fetch_posting_text(), or supplied by the caller for a site a plain GET
@@ -49,7 +53,11 @@ def _similar_jobs_section(job: dict, posting_text: str = "") -> tuple[str, str, 
     lookup_job = job if job.get("description") else {**job, "description": posting_text}
     try:
         similar = reference_job_similarity.find_similar(lookup_job)
-    except (ollama_client.OllamaError, openai_client.OpenAIError, RuntimeError) as exc:
+    except (
+        ollama_client.OllamaError,
+        openai_client.OpenAIError,
+        reference_job_similarity.EmbeddingLookupError,
+    ) as exc:
         return "", "", str(exc)
 
     if not similar:
@@ -208,4 +216,7 @@ def analyze_many(
             errors.append(f"{job.get('company', '?')}: {exc}")
             continue
         records[i].update(result)
+        if result.get("fit_similar_jobs_error"):
+            errors.append(f"{job.get('company', '?')}: similar-past-applications lookup failed - "
+                          f"{result['fit_similar_jobs_error']}")
     return errors

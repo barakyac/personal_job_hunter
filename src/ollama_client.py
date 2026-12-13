@@ -106,7 +106,14 @@ def embed(texts: list[str], model: str = DEFAULT_EMBEDDING_MODEL, timeout: int =
             f"`ollama pull {model}`): {exc}"
         ) from exc
 
-    body = resp.json()
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        raise OllamaError(f"Ollama returned non-JSON content for embedding model {model!r}: {exc}") from exc
+    if not isinstance(body, dict):
+        raise OllamaError(
+            f"Ollama returned {type(body).__name__}, expected a JSON object, for embedding model {model!r}: {body!r}"
+        )
     embeddings = body.get("embeddings")
     if not isinstance(embeddings, list) or len(embeddings) != len(texts):
         raise OllamaError(

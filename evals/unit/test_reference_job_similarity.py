@@ -90,10 +90,9 @@ def test_find_similar_excludes_a_stale_entry_from_before_the_record_had_a_link(m
 
 
 def test_find_similar_skips_a_candidate_with_a_missing_or_empty_vector(monkeypatch):
-    # Regression guard: a missing/empty vector used to score 0.0 via
-    # _cosine_similarity and get filtered out identically to a genuinely
-    # unrelated job, hiding a corrupted cache entry instead of being
-    # distinguishable from it.
+    # Regression guard: a missing/empty vector would otherwise crash
+    # _cosine_similarity() (a ZeroDivisionError/TypeError), aborting the
+    # whole lookup over one corrupted cache entry.
     corrupted = _cached_entry(_applied(company="Initech", title="Payments Engineer"), [1.0, 0.0])
     corrupted["vector"] = []
     storage.save_reference_embeddings([corrupted])
@@ -108,10 +107,10 @@ def test_find_similar_skips_a_candidate_with_a_missing_or_empty_vector(monkeypat
 
 def test_find_similar_skips_a_candidate_with_an_all_zero_vector(monkeypatch):
     # An all-zero vector is non-empty (passes the missing/empty check) but
-    # has no meaningful direction - _cosine_similarity's own zero-norm guard
-    # would otherwise score it 0.0 and filter it out exactly like a
-    # genuinely unrelated job, the same ambiguity the missing-vector guard
-    # above exists to avoid. Treat it as corrupted too, skipped explicitly.
+    # has no meaningful direction - dividing by its zero norm inside
+    # _cosine_similarity would otherwise raise ZeroDivisionError, the same
+    # crash the missing-vector guard above exists to avoid. Treat it as
+    # corrupted too, skipped explicitly.
     corrupted = _cached_entry(_applied(company="Initech", title="Payments Engineer"), [1.0, 0.0])
     corrupted["vector"] = [0.0, 0.0]
     storage.save_reference_embeddings([corrupted])
@@ -143,6 +142,10 @@ def test_find_similar_raises_when_the_provider_returns_a_zero_vector_for_the_que
     # An empty/zero-vector embedding for the job actually being scored is a
     # provider/response problem, not "no similar jobs" - it must be surfaced
     # as an error instead of silently returning [] like a genuine no-match.
+    # Specifically EmbeddingLookupError (not a bare RuntimeError) - a
+    # distinct, expected-failure type fit_analysis treats as non-fatal,
+    # unlike the plain RuntimeError storage._load() raises on a genuinely
+    # corrupted cache file.
     storage.save_reference_embeddings([_cached_entry(_applied(company="Initech"), [1.0, 0.0])])
 
     def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
@@ -152,10 +155,10 @@ def test_find_similar_raises_when_the_provider_returns_a_zero_vector_for_the_que
 
     try:
         rjs.find_similar(_applied(company="Acme"), min_similarity=0.75)
-        raised = False
-    except RuntimeError:
-        raised = True
-    assert raised
+        raised = None
+    except rjs.EmbeddingLookupError:
+        raised = rjs.EmbeddingLookupError
+    assert raised is rjs.EmbeddingLookupError
 
 
 def test_find_similar_does_not_exclude_a_different_job_sharing_company_and_title_when_both_have_links(
@@ -287,3 +290,32 @@ def test_find_similar_propagates_the_providers_own_error_instead_of_swallowing_i
     except ollama_client.OllamaError:
         raised = True
     assert raised
+
+
+def test_cosine_similarity_is_clamped_to_the_valid_range():
+    # A vector compared against itself is mathematically cosine similarity
+    # 1.0, but floating-point error in dot/(norm*norm) can push the raw
+    # ratio fractionally outside [-1, 1] for some inputs - this exact vector
+    # overshoots to 1.0000000000000002 without clamping.
+    vector = [966434.1334839817, -446171.33739892684, 128143.88276759]
+    assert rjs._cosine_similarity(vector, vector) == 1.0
+
+
+def test_find_similar_skips_a_non_dict_cache_entry(monkeypatch):
+    # Regression guard: a syntactically-valid-JSON but non-dict item (a
+    # stray value from a partial/garbled write) used to crash find_similar()
+    # with an unhandled AttributeError on entry.get(...) -
+    # storage.load_reference_embeddings() now filters these out before any
+    # caller ever sees them.
+    valid = _cached_entry(_applied(company="Initech", title="Payments Engineer"), [1.0, 0.0])
+    storage.save_reference_embeddings([valid, "garbled-entry", 123, None])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 0.0]]
+
+    _stub_embed(monkeypatch, fake_embed)
+
+    results = rjs.find_similar(_applied(company="Acme"), min_similarity=0.75)
+
+    assert len(results) == 1
+    assert results[0]["company"] == "Initech"

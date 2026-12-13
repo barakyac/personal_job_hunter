@@ -18,6 +18,16 @@ from src.reference_job_embeddings import PROVIDERS, job_key
 
 _identity = JobIdentityMatcher()
 
+
+class EmbeddingLookupError(RuntimeError):
+    """An expected, non-fatal similarity-lookup failure - e.g. the provider
+    returned an empty/zero-vector embedding for the job being scored.
+    Deliberately distinct from the plain RuntimeError storage._load() raises
+    on a corrupted embeddings/applied cache file: fit_analysis catches this
+    type specifically so cache corruption (a real data problem) still
+    propagates instead of being silently treated as a mere lookup miss."""
+
+
 DEFAULT_TOP_K = 3
 
 # Below this cosine similarity, a cached job is treated as unrelated rather
@@ -29,8 +39,8 @@ def _is_valid_vector(vector) -> bool:
     """True for a non-empty list of finite numbers - the shape every real
     embedding vector has. find_similar() uses this to skip a missing,
     malformed or wrong-dimension cache entry explicitly rather than let it
-    silently score 0.0 via _cosine_similarity, indistinguishable from a
-    legitimately unrelated job."""
+    crash _cosine_similarity() (a ZeroDivisionError or TypeError), which
+    would abort the whole lookup over one corrupted entry."""
     return isinstance(vector, list) and bool(vector) and all(
         isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in vector
     )
@@ -43,9 +53,13 @@ def _vector_norm(vector: list[float]) -> float:
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
     """Assumes `a` and `b` are both valid, same-length, non-zero vectors -
     find_similar() is this function's only caller and already guarantees
-    that (via _is_valid_vector and _vector_norm) before calling it."""
+    that (via _is_valid_vector and _vector_norm) before calling it. Clamped
+    to [-1, 1] - floating-point error can otherwise push the raw ratio
+    fractionally outside that range (e.g. 1.0000000000000002 for two
+    identical vectors), which would be a misleading "over 100%" similarity."""
     dot = sum(x * y for x, y in zip(a, b))
-    return dot / (_vector_norm(a) * _vector_norm(b))
+    similarity = dot / (_vector_norm(a) * _vector_norm(b))
+    return max(-1.0, min(1.0, similarity))
 
 
 def _outcome_label(applied_record: dict) -> str:
@@ -73,11 +87,12 @@ def find_similar(
     provider/model than the one requested - cosine similarity across
     different embedding spaces isn't meaningful. Raises the provider's own
     error type (e.g. OllamaError) if the embedding call itself fails, or
-    RuntimeError if the
-    embeddings/applied cache files are corrupted, or if the provider
-    returned an empty/zero-vector embedding for `record` itself - callers
-    decide whether that should block scoring or just mean no examples this
-    time.
+    EmbeddingLookupError if the provider returned an empty/zero-vector
+    embedding for `record` itself - callers decide whether that should block
+    scoring or just mean no examples this time. A corrupted embeddings/
+    applied cache file raises plain RuntimeError instead (from
+    storage._load()) - a real data problem, not a lookup miss, so it is
+    deliberately not caught here and propagates to the caller.
     """
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown embedding provider {provider!r}; choose one of {list(PROVIDERS)}")
@@ -117,7 +132,7 @@ def find_similar(
         # quietly returning [] keeps the two cases distinguishable (callers
         # already treat a raised error here as a lookup failure, not as
         # "nothing similar").
-        raise RuntimeError(
+        raise EmbeddingLookupError(
             f"{provider} returned an empty or zero-vector embedding for the job being scored."
         )
 
@@ -136,11 +151,12 @@ def find_similar(
         vector = entry.get("vector")
         if not _is_valid_vector(vector) or len(vector) != len(query_vector) or _vector_norm(vector) == 0:
             # A missing, malformed, wrong-dimension, or all-zero vector is a
-            # corrupted cache entry, not a legitimately unrelated job -
-            # _cosine_similarity would otherwise score it 0.0 and it would
-            # then be filtered out below exactly like an unrelated job,
-            # silently hiding the corruption. Skip it explicitly instead so
-            # the two cases stay distinguishable.
+            # corrupted cache entry, not a legitimately unrelated job - left
+            # unchecked, this would crash _cosine_similarity() instead (a
+            # ZeroDivisionError for a zero-norm vector, a TypeError for a
+            # malformed one), aborting the whole lookup over one bad entry.
+            # Skip it explicitly instead so corruption surfaces as a skipped
+            # entry, not a crash.
             continue
         similarity = _cosine_similarity(query_vector, vector)
         if similarity < min_similarity:

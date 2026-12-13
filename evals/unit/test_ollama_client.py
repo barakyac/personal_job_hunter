@@ -232,6 +232,38 @@ def test_embed_raises_ollama_error_when_embeddings_key_is_missing(monkeypatch):
         ollama_client.embed(["job one"])
 
 
+class FakeNonJsonEmbedResponse:
+    """A 200 response whose body isn't valid JSON at all - distinct from
+    FakeEmbedResponse, which always returns a parseable dict."""
+
+    status_code = 200
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        raise requests.JSONDecodeError("Expecting value", "", 0)
+
+
+def test_embed_raises_ollama_error_on_a_non_json_response(monkeypatch):
+    monkeypatch.setattr(requests, "post", lambda url, json, timeout: FakeNonJsonEmbedResponse())
+
+    with pytest.raises(ollama_client.OllamaError, match="non-JSON"):
+        ollama_client.embed(["job one"])
+
+
+def test_embed_raises_ollama_error_when_the_response_body_is_not_a_json_object(monkeypatch):
+    # json.loads happily parses a list/number/string/null as valid JSON -
+    # none of which is the object embed() immediately calls .get(...) on.
+    def fake_post(url, json, timeout):
+        return FakeEmbedResponse([0.1, 0.2])  # a bare list, not {"embeddings": [...]}
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    with pytest.raises(ollama_client.OllamaError, match="expected a JSON object"):
+        ollama_client.embed(["job one"])
+
+
 def test_embed_raises_ollama_error_on_a_model_not_pulled_http_status(monkeypatch):
     # A non-2xx status means the server answered but doesn't have the model
     # pulled - the message must point at that, not at "is ollama serve running?"

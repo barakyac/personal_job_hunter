@@ -89,6 +89,8 @@ def _analyze_one(record: dict) -> None:
         return
     records[idx].update(result)
     storage.save_saved(records)
+    if result.get("fit_similar_jobs_error"):
+        st.warning(f"Similar-past-applications lookup failed: {result['fit_similar_jobs_error']}")
     st.success(f"Scored {records[idx].get('company', 'this position')}.")
     st.rerun()
 
@@ -457,6 +459,9 @@ def _run_bulk_fit_analysis() -> None:
             continue
         current[idx].update(result)
         storage.save_saved(current)
+        if result.get("fit_similar_jobs_error"):
+            errors.append(f"{job.get('company', '?')}: similar-past-applications lookup failed - "
+                          f"{result['fit_similar_jobs_error']}")
         scored += 1
         progress.progress((n + 1) / len(targets))
 

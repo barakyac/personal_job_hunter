@@ -745,6 +745,59 @@ def test_analyze_fit_row_button_scores_a_single_position(monkeypatch):
     assert saved[0]["fit_notes"] == "Great fit."
 
 
+def test_analyze_fit_row_button_surfaces_a_similar_jobs_lookup_failure(monkeypatch):
+    # Regression guard: fit_similar_jobs_error was computed but never read
+    # by any real UI call site - a failed similarity lookup (e.g. a
+    # corrupted cache) silently vanished instead of being shown. _analyze_one
+    # calls st.rerun() right after warning (consistent with its own
+    # st.success() above, which the same rerun already wipes), so the
+    # warning itself isn't observable here - what matters is that the error
+    # value reaches the record instead of being dropped on the floor.
+    from src import fit_analysis
+
+    storage.save_resume("My resume")
+    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
+
+    monkeypatch.setattr(
+        fit_analysis,
+        "analyze",
+        lambda resume_text, job, model=None: {
+            "fit_score": 9, "fit_notes": "Great fit.", "fit_similar_jobs_error": "ollama is down"
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.button(key="analyze_fit_row_Acme_Backend_0").click().run()
+
+    assert not at.exception
+    saved = storage.load_saved()
+    assert saved[0]["fit_score"] == 9
+    assert saved[0]["fit_similar_jobs_error"] == "ollama is down"
+
+
+def test_calculate_fit_surfaces_a_similar_jobs_lookup_failure(monkeypatch):
+    from src import fit_analysis
+
+    storage.save_resume("My resume")
+    storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
+
+    monkeypatch.setattr(
+        fit_analysis,
+        "analyze",
+        lambda resume_text, job, model=None: {
+            "fit_score": 9, "fit_notes": "Great fit.", "fit_similar_jobs_error": "ollama is down"
+        },
+    )
+
+    at = AppTest.from_function(_render_saved).run()
+    at.button(key="calc_fit_saved_btn").click().run()
+
+    assert not at.exception
+    saved = storage.load_saved()
+    assert saved[0]["fit_score"] == 9
+    assert saved[0]["fit_similar_jobs_error"] == "ollama is down"
+
+
 def test_overflow_edit_dialog_saves_changes_to_the_record():
     storage.save_saved([{"company": "Acme", "title": "Backend", "link": "", "date_saved": "2026-01-01"}])
 

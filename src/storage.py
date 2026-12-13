@@ -233,7 +233,11 @@ def save_matched(records: list[dict]) -> None:
 # by list position, since this file is written by a separate backfill script
 # on its own schedule and must never assume it lines up with applied_positions.json.
 def load_reference_embeddings() -> list[dict]:
-    return _load(_reference_embeddings_file())
+    # Drop any non-dict entry (a stray value from a partial/garbled write) -
+    # every real caller indexes entries by field name and assumes this shape;
+    # left in, one bad entry would crash find_similar()/backfill() with an
+    # AttributeError instead of just being treated as a corrupted entry.
+    return [e for e in _load(_reference_embeddings_file()) if isinstance(e, dict)]
 
 
 def save_reference_embeddings(records: list[dict]) -> None:

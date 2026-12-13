@@ -366,6 +366,9 @@ def score_matches(
             continue
         records[idx].update(result)
         storage.save_matched(records)
+        if result.get("fit_similar_jobs_error"):
+            errors.append(f"{target.get('company', '?')}: similar-past-applications lookup failed - "
+                          f"{result['fit_similar_jobs_error']}")
         scored += 1
     return errors, scored
 

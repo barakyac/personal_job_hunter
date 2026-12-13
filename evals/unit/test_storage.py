@@ -56,6 +56,16 @@ def test_load_reference_embeddings_missing_file_returns_empty_list():
     assert storage.load_reference_embeddings() == []
 
 
+def test_load_reference_embeddings_drops_non_dict_entries():
+    # Regression guard: a syntactically-valid-JSON but non-dict item (a
+    # stray value from a partial/garbled write) used to crash every caller's
+    # entry.get(...) call with an unhandled AttributeError - every real
+    # entry is always a dict, so a non-dict item is corruption, not data.
+    valid = {"job_key": "acme||backend engineer", "company": "Acme", "vector": [0.1, 0.2, 0.3]}
+    storage.save_reference_embeddings([valid, "garbled-entry", 123, None])
+    assert storage.load_reference_embeddings() == [valid]
+
+
 def test_load_saved_missing_file_returns_empty_list():
     assert storage.load_saved() == []
 

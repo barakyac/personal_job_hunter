@@ -137,6 +137,39 @@ def test_preview_treats_a_stale_text_prep_version_as_needing_reembedding():
     assert report["cached"] == []
 
 
+def test_preview_treats_an_edited_description_as_needing_reembedding():
+    # Regression guard: _is_cached() also checks content_hash, not just
+    # text_prep_version - a job's description can be edited after it was
+    # embedded, and the cached vector is for the old text. Without this
+    # check, an edited job would be reported as "cached" and find_similar()
+    # would keep serving a stale vector forever.
+    from src import embedding_text
+
+    record = _applied(company="Edited Co", status="Interview")
+    storage.save_applied([record])
+    stale_text = embedding_text.prepare_text(record)
+    storage.save_reference_embeddings([{
+        "job_key": rje.job_key(record),
+        "company": "Edited Co",
+        "title": "Backend Engineer",
+        "provider": "ollama",
+        "model": ollama_client.DEFAULT_EMBEDDING_MODEL,
+        "dimensions": 3,
+        "text_prep_version": embedding_text.TEXT_PREP_VERSION,
+        "content_hash": embedding_text.content_hash(stale_text),
+        "vector": [0.1, 0.2, 0.3],
+        "generated_at": "2026-01-01T00:00:00+00:00",
+    }])
+
+    # The description changes after the embedding was cached.
+    storage.save_applied([{**record, "description": _LONG_DESCRIPTION + " Now also owns on-call rotation."}])
+
+    report = rje.preview()
+
+    assert any(job["label"].startswith("Edited Co") for job in report["needs_embedding"])
+    assert report["cached"] == []
+
+
 # --- backfill: caching / resuming ---------------------------------------
 
 def test_backfill_embeds_eligible_jobs_and_persists_them(monkeypatch):
@@ -338,6 +371,28 @@ def test_backfill_prunes_orphaned_entries_across_every_provider_not_just_the_one
     rje.backfill(provider="ollama")
 
     assert storage.load_reference_embeddings() == []
+
+
+def test_backfill_and_preview_skip_a_non_dict_cache_entry(monkeypatch):
+    # Regression guard: a syntactically-valid-JSON but non-dict item (a
+    # stray value from a partial/garbled write) used to crash preview()/
+    # backfill() with an unhandled AttributeError on e.get(...) -
+    # storage.load_reference_embeddings() now filters these out before any
+    # caller ever sees them.
+    record = _applied(company="Fresh Co", status="Interview")
+    storage.save_applied([record])
+    storage.save_reference_embeddings(["garbled-entry", 123, None])
+
+    report = rje.preview()
+    assert any(job["label"].startswith("Fresh Co") for job in report["needs_embedding"])
+
+    def fake_embed(texts, model=ollama_client.DEFAULT_EMBEDDING_MODEL, timeout=300):
+        return [[1.0, 2.0, 3.0] for _ in texts]
+
+    _stub_embed(monkeypatch, fake_embed)
+    report = rje.backfill(provider="ollama")
+
+    assert any("Fresh Co" in label for label in report["newly_embedded"])
 
 
 # --- backfill: partial failure / retries --------------------------------
