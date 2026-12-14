@@ -1,3 +1,5 @@
+import datetime as dt
+
 from cryptography.fernet import Fernet
 from streamlit.testing.v1 import AppTest
 
@@ -3354,6 +3356,69 @@ def test_referral_email_requires_popup_confirmation_before_adding(monkeypatch):
     assert any(b.key == "confirm_referral_add_app-6" for b in at.button)
     assert any(b.key == "confirm_referral_dismiss_app-6" for b in at.button)
     assert storage.load_applied() == []
+
+
+def test_confirming_referral_dialog_adds_to_applied_positions(monkeypatch):
+    """Genericized from a real referral email ("You've been referred to
+    Riskified!") that named a role in the body but not the subject, and
+    said "no need to re-submit your CV" - the colleague's referral already
+    constitutes the application, so there's nothing left for the user to
+    do. That's the bar for "Applied" here, same as any other tracked
+    position: not that the user personally clicked submit, but that no
+    action remains on their end. Once the user explicitly confirms inside
+    the popup (see test_referral_email_requires_popup_confirmation_before_
+    adding for the "nothing added yet" half of this flow), it must go
+    through the same path as a one-click unlisted add: status "Applied",
+    dated today, and counted out of "Untracked applications"."""
+    _connect_for_unlisted_scan(monkeypatch)
+
+    monkeypatch.setattr(
+        gmail_client,
+        "search_messages",
+        lambda query, service=None, max_results=5: (
+            [
+                {
+                    "id": "app-7",
+                    "thread_id": "t7",
+                    "subject": "You've been referred to Globex!",
+                    "sender": "no-reply@globex.example",
+                    "date": "Sun, 13 Dec 2026",
+                    "snippet": (
+                        "Hi there, We're reaching out to you because someone on our Globex team "
+                        "thinks you'd be a great fit for Data Engineer role at Globex. There's no "
+                        "need to re-submit your CV - we already have your application on file."
+                    ),
+                    "looks_like_rejection": False,
+                }
+            ]
+            if "you have been referred" in query
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        job_extract,
+        "extract_fields",
+        lambda description, model=job_extract.DEFAULT_MODEL, provider=None: {
+            "company": "Globex",
+            "title": "Data Engineer",
+            "location": "",
+            "salary": "",
+        },
+    )
+
+    at = AppTest.from_function(_render_mail).run()
+    at = at.button(key="scan_unlisted_btn").click().run()
+    at = at.button(key="review_referral_app-7").click().run()
+    at = at.button(key="confirm_referral_add_app-7").click().run()
+
+    assert not at.exception
+    applied = storage.load_applied()
+    assert len(applied) == 1
+    assert applied[0]["company"] == "Globex"
+    assert applied[0]["title"] == "Data Engineer"
+    assert applied[0]["status"] == "Applied"
+    assert applied[0]["date_applied"] == dt.date.today().isoformat()
+    assert any("Untracked applications (0)" in s.value for s in at.subheader)
 
 
 def test_add_opportunity_as_saved_skips_the_same_posting_already_saved(monkeypatch):
