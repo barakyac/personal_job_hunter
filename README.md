@@ -23,11 +23,12 @@ Positions are stored as JSON, no database required:
 
 - `data/saved_positions.json` — roles you're considering, with the date saved.
 - `data/applied_positions.json` — roles you've applied to, with date applied
-  and status (Applied, Interviewing, Offer, Rejected, Withdrawn).
+  and status: `Applied`, `First Call`, `Assignment / Home Test`, `Interview`,
+  `Reference Check` (pipeline stages, in order), or `Offer`, `Rejected`,
+  `Withdrawn` (final outcomes).
 
-Edit entries directly in the app's tables, or move a saved position to
-Applied Positions with the "Move to Applied Positions" action on the Saved
-Positions page.
+Edit entries directly in the app's tables, or move a saved job to
+Applications with the "Mark applied" action on its Saved Jobs row.
 
 ## Adding entries by sharing a link with Claude
 
@@ -94,9 +95,11 @@ needs a local Ollama instance.
 
 ## Docker / CD
 
-`.github/workflows/cd.yml` runs unit evals, then builds and pushes an image to
-`ghcr.io/<owner>/<repo>` (tagged `latest` and with the commit SHA) on every
-push to `main`.
+`.github/workflows/cd.yml` runs after CI finishes successfully on `main`
+(not directly on push, so a commit that fails any CI gate never reaches
+this workflow), pauses for manual approval on the `ghcr-publish`
+environment, then runs unit evals again and builds and pushes an image to
+`ghcr.io/<owner>/<repo>` (tagged `latest` and with the commit SHA).
 
 To run the image yourself:
 
@@ -119,9 +122,9 @@ inside the container (e.g. `--add-host=host.docker.internal:host-gateway`
 and point `ollama_client.OLLAMA_URL` at it) — it won't work out of the box in
 Docker. Use the Claude/ChatGPT provider instead when running containerized.
 
-## Mail Tracking (Gmail, read-only)
+## Mail Inbox (Gmail, read-only)
 
-The "Mail Tracking" page scans Gmail for messages about companies you've
+The "Mail Inbox" page scans Gmail for messages about companies you've
 applied to (flagging ones that look like rejections) and for new job-alert
 emails (LinkedIn Job Alerts, Glassdoor Jobs), so you can spot updates
 without leaving the dashboard. It connects via Google's own OAuth sign-in
@@ -212,8 +215,21 @@ but unverified:
 
 ## Pages
 
-- **Saved Positions** — editable table of saved roles (add/edit/delete rows
-  directly), plus a control to move a role into Applied Positions.
-- **Applied Positions** — editable table of applied roles, including status.
-- **Mail Tracking** — read-only scan of Gmail for application updates and
-  new job-alert emails.
+- **Applications** — active applications and final outcomes. An
+  Active/Completed toggle switches between in-progress applications (as a
+  Kanban board grouped by pipeline stage, or an editable table) and a
+  filterable list of outcomes (Offer/Rejected/Withdrawn). "Add application"
+  adds a new one directly, without going through Saved Jobs first.
+- **Matching Jobs** — see "Matching Jobs" above.
+- **Saved Jobs** — editable table of saved roles (add/edit/delete rows
+  directly), plus "Mark applied" to move a role into Applications.
+- **Mail Inbox** — read-only scan of Gmail for application updates and new
+  job-alert emails.
+- **Profile** — resume text, supporting documents (parsed into shared
+  context used for fit-scoring and the assistant), and batch "fit" scoring
+  of saved jobs and First Call applications against your resume.
+
+A collapsible **Assistant** chat panel (toggled from the top nav) is
+available on every page. It answers job-search, resume, and interview-prep
+questions, and during calls, using your resume, personal context, and
+saved/applied positions as context.
