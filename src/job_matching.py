@@ -174,6 +174,16 @@ def set_status(record: dict, status: str) -> bool:
     return True
 
 
+def set_connection(record: dict, has_connection: bool) -> bool:
+    records = storage.load_matched()
+    idx = _find_index(records, record)
+    if idx is None:
+        return False
+    records[idx]["connections"] = bool(has_connection)
+    storage.save_matched(records)
+    return True
+
+
 def tracked_elsewhere(record: dict) -> str | None:
     """Where this match is already tracked - "saved" or "applied" - or None
     if it isn't tracked anywhere yet. The view checks this before calling

@@ -143,6 +143,19 @@ def test_looks_like_rejection_catches_ashby_style_rejection_with_no_other_candid
     )
 
 
+def test_looks_like_rejection_catches_decided_not_to_move_forward_wording():
+    # Regression for a real rejection email that none of the existing
+    # keywords caught: "Thank you for your interest ... After reviewing
+    # your background and experience, we've decided not to move forward
+    # at this time." - distinct word order from "not moving forward" /
+    # "will not be moving forward" above, so it slipped through with no
+    # warning shown in the untracked-applications scan.
+    assert gmail_client.looks_like_rejection(
+        "Thank you for your interest in the role. After reviewing your background and experience, "
+        "we've decided not to move forward at this time."
+    )
+
+
 def test_looks_like_rejection_does_not_flag_a_plain_forward_progress_update():
     # Guard against the new keyword over-matching: genuinely moving a
     # candidate's own application forward must not read as a rejection.

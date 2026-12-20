@@ -180,9 +180,19 @@ it stopped and continue with a fresh batch for the rest.
    pattern as step 2's dedup. Still worth paying attention to it here so
    you're not surprised by what gets skipped, and so you can tell the user
    why if they ask.
+
+   While you're on the posting (or company) page, also check for a
+   connections signal - LinkedIn surfaces this near the company name as
+   something like "N connection works here", "N connections work here", or
+   "See how you're connected" with named mutual contacts. Record `true` for
+   this candidate when you see one, `false` (the default - don't write the
+   key at all, same thing) otherwise. This is read-only, same as everything
+   else here: don't open the connections list or message anyone, just note
+   whether the signal appeared.
 9. **Write them to a file** at `data/agent/matches_<source>.json`. It holds a
    list of `{company, title, link, location, salary, description,
-   source_detail, posting_status, posting_checked_at}`. `source_detail` says
+   source_detail, posting_status, posting_checked_at, connections}`.
+   `source_detail` says
    where you found it, for example `LinkedIn: Notification - Senior Backend
    Engineer at Volumez and 5 other recommendations`, `LinkedIn: Top job
    picks for you`, or `Google: "backend engineer jobs tel aviv"`.
@@ -192,7 +202,12 @@ it stopped and continue with a fresh batch for the rest.
    confirmed it was open in step 8, and that's the only thing that makes
    it Open: `add_match.py` never infers it from `--source` or from being in
    this file at all, so a job you add without these two keys is stored as
-   Unknown.
+   Unknown. Set `connections` to `true` only for a candidate where step 8
+   actually saw a connections signal; omit it (or set `false`) for every
+   other candidate - LinkedIn's "N connections work here" always means a
+   real LinkedIn connection, regardless of source, so this applies to
+   Google-sourced matches too whenever you happened to see the signal on a
+   LinkedIn-hosted posting.
 10. **Add them:**
    ```bash
    python scripts/add_match.py --source linkedin --json data/agent/matches_linkedin.json
@@ -217,7 +232,11 @@ it stopped and continue with a fresh batch for the rest.
     against the resume
     automatically (local Ollama) before it returns, so there's no separate
     "Score fit" step needed - tell the user they can open the Matching Jobs
-    page and save the ones they like to Saved Jobs.
+    page and save the ones they like to Saved Jobs. Also mention how many
+    of the added matches carried a connections signal (step 8/9) - the
+    Matching Jobs card's connections checkbox already reflects it, but the
+    user should know it was picked up automatically rather than having to
+    notice it on the page.
 
     Also account for every company in the profile's `companies` list by
     name, not just the ones that turned up a match: for each, say whether
@@ -298,6 +317,10 @@ When the user asks to check whether jobs already in the app are still open
   save time; fit scoring and the user both need the real text.
 - Skip closed postings - never add one that says "no longer accepting
   applications" or similar to the JSON file.
+- Only mark `connections: true` when you actually saw a connections signal
+  ("N connection(s) work here", mutual contacts) on the page - never guess
+  or infer it from the company being well-known, big, or one the user has
+  mentioned before. When in doubt, leave it unset.
 - Read only. Never click Apply, Easy Apply, Save, message a recruiter or
   change any LinkedIn setting. Saving is done in this app, by the user.
 - Keep progress updates and the final report concise - don't restate the

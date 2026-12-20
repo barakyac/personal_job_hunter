@@ -26,3 +26,15 @@ def to_number(value: object) -> int | float | None:
     becomes None the same way a malformed text field becomes "", rather
     than being stored verbatim for some later consumer to choke on."""
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def to_bool(value: object) -> bool:
+    """to_text's counterpart for a boolean candidate field (connections):
+    the value itself if it's a real bool, else False. Deliberately not a
+    bool() coercion - that would quietly accept a wrong-shaped field (the
+    string "false", "0", any non-empty string) as True, the opposite of
+    what a malformed field should mean. A candidate carrying a malformed
+    value here (reachable from an external source such as
+    scripts/add_match.py --json, or a hand-written skill output) becomes
+    False the same way a malformed text/numeric field becomes ""/None."""
+    return value if isinstance(value, bool) else False

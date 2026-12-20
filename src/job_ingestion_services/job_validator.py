@@ -18,7 +18,7 @@ import re
 from typing import Any
 
 from src import storage
-from src.job_ingestion_services._text import to_number, to_text
+from src.job_ingestion_services._text import to_bool, to_number, to_text
 
 # A years-of-experience mention anywhere in the same clause as one of these
 # words is a preference, not a requirement - "3+ years preferred" must never
@@ -158,7 +158,19 @@ class JobValidator:
         to None (not "") in both of those cases - unscored-vs-scored
         callers (_fit_score_sort_key, the Saved/Matching Jobs UIs) already
         treat None and "" the same way, but score_matches's own tests pin
-        None specifically for a not-yet-scored match."""
+        None specifically for a not-yet-scored match.
+
+        `connections` (whether the user has a LinkedIn connection at this
+        company) isn't in MATCHED_COLUMNS - it's a plain bool, not a text
+        or numeric column, and to_text() would turn True/False into "" the
+        same way it does any non-string - so it's set separately below via
+        to_bool(), the same strict-or-default pattern as fit_score's
+        to_number(): a malformed value (e.g. a hand-written "false" string
+        from a skill-authored JSON file) becomes False rather than being
+        coerced the way a bare bool() call would. A candidate that never
+        mentions it (every existing caller, and most add_match.py uses)
+        gets False, matching the manual checkbox's own default on the
+        Matching Jobs card."""
         record: dict[str, Any] = {col: "" for col in storage.MATCHED_COLUMNS}
         for col in storage.MATCHED_COLUMNS:
             if col == "fit_score":
@@ -170,6 +182,7 @@ class JobValidator:
             else:
                 record[col] = to_text(candidate.get(col)).strip()
         record["fit_score"] = to_number(candidate.get("fit_score"))
+        record["connections"] = to_bool(candidate.get("connections"))
         record["source"] = record["source"] or source
         record["date_found"] = record["date_found"] or dt.date.today().isoformat()
         record["match_status"] = storage.MATCH_STATUS_NEW

@@ -75,6 +75,10 @@ REJECTION_KEYWORDS = [
     "not selected",
     "not be proceeding",
     "position has been filled",
+    # A real rejection seen live phrased it as "we've decided not to move
+    # forward at [company]" - distinct word order from "not moving forward"
+    # / "will not be moving forward" above, and missed by both.
+    "not to move forward",
     # A common Ashby ATS rejection template phrases this as moving forward
     # with other candidates *generically* ("whose experience more closely
     # matches what we need"), with no "other"/"other candidates" anywhere in
