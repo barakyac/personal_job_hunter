@@ -397,8 +397,10 @@ def _render_card(record: dict) -> None:
     key = _row_key(record)
     status = record.get("match_status") or storage.MATCH_STATUS_NEW
     with st.container(border=True, key=f"jh-match-card-{key}"), st.container(key=f"jh-match-row-{key}"):
-        cols = st.columns([0.35, 4.0, 0.8, 1.7, 1.6, 1.6, 0.6, 2.0, 0.6], gap="small", vertical_alignment="center")
-        icon_col, info_col, score_col, why_col, desc_col, open_col, save_col, apply_col, dismiss_col = cols
+        cols = st.columns(
+            [0.35, 4.0, 0.8, 1.7, 1.6, 1.3, 1.6, 0.6, 2.0, 0.6], gap="small", vertical_alignment="center"
+        )
+        icon_col, info_col, score_col, why_col, desc_col, conn_col, open_col, save_col, apply_col, dismiss_col = cols
         with icon_col:
             st.markdown(layout.company_mark(record.get("company", "")), unsafe_allow_html=True)
         with info_col:
@@ -453,6 +455,24 @@ def _render_card(record: dict) -> None:
                 help="View the full job description",
             ):
                 _description_dialog(record)
+        with conn_col:
+            has_connection = bool(record.get("connections"))
+            checked = st.checkbox(
+                "Connection",
+                value=has_connection,
+                key=f"match_conn_{key}",
+                help="Mark whether you have a connection at this company",
+            )
+            if checked != has_connection:
+                try:
+                    changed = job_matching.set_connection(record, checked)
+                except OSError as exc:
+                    st.error(f"Could not save: {exc}")
+                else:
+                    if changed:
+                        st.rerun()
+                    else:
+                        st.error("Couldn't find this match anymore - it may have been removed.")
         with open_col:
             if record.get("link"):
                 st.link_button(

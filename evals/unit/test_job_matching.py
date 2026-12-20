@@ -1241,6 +1241,18 @@ def test_set_status_rejects_an_unknown_status():
     assert storage.load_matched()[0]["match_status"] == storage.MATCH_STATUS_NEW
 
 
+def test_set_connection_round_trips():
+    job_matching.add_candidates([_job()], "src")
+    assert job_matching.set_connection(_job(), True) is True
+    assert storage.load_matched()[0]["connections"] is True
+    assert job_matching.set_connection(_job(), False) is True
+    assert storage.load_matched()[0]["connections"] is False
+
+
+def test_set_connection_is_false_when_not_found():
+    assert job_matching.set_connection(_job(), True) is False
+
+
 # --- scoring ---------------------------------------------------------------
 
 
