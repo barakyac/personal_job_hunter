@@ -393,6 +393,32 @@ def _fit_tier(score) -> str:
     return "low"
 
 
+def _save_connection(record: dict, key: str, has_connection: bool) -> None:
+    """on_change callback for the "Connection" checkbox - wired instead of
+    handling the save inline below the widget, the same way
+    board_view._save_call_details is wired to its Save button's on_click:
+    Streamlit runs on_change before this run's widgets are
+    (re-)instantiated, so writing back to the checkbox's own
+    session_state key here, on a failed save, is legal - doing that after
+    st.checkbox() has already run this same rerun would raise
+    StreamlitWidgetAlreadyInstantiatedError, which is why a failed save
+    used to leave a flag for some later, unrelated rerun to act on instead
+    of snapping back immediately."""
+    conn_key = f"match_conn_{key}"
+    checked = st.session_state[conn_key]
+    try:
+        changed = job_matching.set_connection(record, checked)
+    except OSError as exc:
+        st.session_state[conn_key] = has_connection
+        st.session_state[f"{conn_key}_error"] = f"Could not save: {exc}"
+    else:
+        if changed:
+            st.session_state.pop(f"{conn_key}_error", None)
+        else:
+            st.session_state[conn_key] = has_connection
+            st.session_state[f"{conn_key}_error"] = "Couldn't find this match anymore - it may have been removed."
+
+
 def _render_card(record: dict) -> None:
     key = _row_key(record)
     status = record.get("match_status") or storage.MATCH_STATUS_NEW
@@ -455,22 +481,18 @@ def _render_card(record: dict) -> None:
                 _description_dialog(record)
         with conn_col:
             has_connection = bool(record.get("connections"))
-            checked = st.checkbox(
+            conn_key = f"match_conn_{key}"
+            st.checkbox(
                 "Connection",
                 value=has_connection,
-                key=f"match_conn_{key}",
+                key=conn_key,
                 help="Mark whether you have a connection at this company",
+                on_change=_save_connection,
+                args=(record, key, has_connection),
             )
-            if checked != has_connection:
-                try:
-                    changed = job_matching.set_connection(record, checked)
-                except OSError as exc:
-                    st.error(f"Could not save: {exc}")
-                else:
-                    if changed:
-                        st.rerun()
-                    else:
-                        st.error("Couldn't find this match anymore - it may have been removed.")
+            error = st.session_state.pop(f"{conn_key}_error", None)
+            if error:
+                st.error(error)
         with open_col:
             if record.get("link"):
                 st.link_button(

@@ -237,6 +237,17 @@ def test_build_matched_record_defaults_connections_to_false():
     assert record["connections"] is False
 
 
+def test_build_matched_record_discards_a_malformed_connections_value():
+    # Regression guard: connections goes through to_bool(), not a bare
+    # bool() call - bool("false") is True in Python, which would silently
+    # flip a hand-written "connections": "false" string (e.g. from a
+    # skill-authored JSON file via scripts/add_match.py --json) to a true
+    # connection. A malformed value here must become False, the same way
+    # a malformed fit_score becomes None rather than being stored verbatim.
+    record = validator.build_matched_record({"company": "Acme", "title": "Engineer", "connections": "false"}, "src")
+    assert record["connections"] is False
+
+
 def test_build_saved_record_does_not_crash_on_a_malformed_title():
     record = validator.build_saved_record({"company": "Acme", "title": ["Engineer"]})
     assert record["title"] == ""

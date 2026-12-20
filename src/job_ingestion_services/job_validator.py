@@ -18,7 +18,7 @@ import re
 from typing import Any
 
 from src import storage
-from src.job_ingestion_services._text import to_number, to_text
+from src.job_ingestion_services._text import to_bool, to_number, to_text
 
 # A years-of-experience mention anywhere in the same clause as one of these
 # words is a preference, not a requirement - "3+ years preferred" must never
@@ -164,7 +164,10 @@ class JobValidator:
         company) isn't in MATCHED_COLUMNS - it's a plain bool, not a text
         or numeric column, and to_text() would turn True/False into "" the
         same way it does any non-string - so it's set separately below via
-        bool(), the same pattern as fit_score. A candidate that never
+        to_bool(), the same strict-or-default pattern as fit_score's
+        to_number(): a malformed value (e.g. a hand-written "false" string
+        from a skill-authored JSON file) becomes False rather than being
+        coerced the way a bare bool() call would. A candidate that never
         mentions it (every existing caller, and most add_match.py uses)
         gets False, matching the manual checkbox's own default on the
         Matching Jobs card."""
@@ -179,7 +182,7 @@ class JobValidator:
             else:
                 record[col] = to_text(candidate.get(col)).strip()
         record["fit_score"] = to_number(candidate.get("fit_score"))
-        record["connections"] = bool(candidate.get("connections"))
+        record["connections"] = to_bool(candidate.get("connections"))
         record["source"] = record["source"] or source
         record["date_found"] = record["date_found"] or dt.date.today().isoformat()
         record["match_status"] = storage.MATCH_STATUS_NEW

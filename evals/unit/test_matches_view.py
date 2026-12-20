@@ -460,6 +460,110 @@ def test_dismiss_button_hides_match():
     assert statuses["High"] == storage.MATCH_STATUS_DISMISSED
 
 
+def _connection_checkboxes(at):
+    return [c for c in at.checkbox if c.key and c.key.startswith("match_conn_")]
+
+
+def test_connection_checkbox_reflects_the_stored_value():
+    # "High" (fit_score 9) sorts before "Low" (fit_score 3, see
+    # _fit_sort_key) - same ordering the save/apply button tests above
+    # already rely on - so the first checkbox here is "High"'s.
+    _seed()
+    storage.save_matched([{**r, "connections": r["company"] == "High"} for r in storage.load_matched()])
+
+    at = AppTest.from_function(_render).run()
+    boxes = _connection_checkboxes(at)
+    assert [b.value for b in boxes] == [True, False]
+
+
+def test_connection_checkbox_toggle_persists_to_storage():
+    _seed()
+    at = AppTest.from_function(_render).run()
+    boxes = _connection_checkboxes(at)
+    at = boxes[0].set_value(True).run()
+
+    assert not at.exception
+    assert next(r["connections"] for r in storage.load_matched() if r["company"] == "High") is True
+    assert next(r.get("connections") for r in storage.load_matched() if r["company"] == "Low") in (None, False)
+
+
+def test_connection_checkbox_shows_an_error_when_saving_fails_instead_of_crashing(monkeypatch):
+    # Regression guard, same shape as the save button's: job_matching.
+    # set_connection's OSError (disk full, permissions) must be reported
+    # via st.error, not crash the page, and the checkbox must snap back
+    # to the stored value on this same rerun rather than keep showing the
+    # failed click.
+    from src import job_matching
+
+    _seed()
+
+    def fail_to_save(record, has_connection):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(job_matching, "set_connection", fail_to_save)
+
+    at = AppTest.from_function(_render).run()
+    boxes = _connection_checkboxes(at)
+    at = boxes[0].set_value(True).run()
+
+    assert not at.exception
+    assert any("disk full" in e.value for e in at.error)
+    assert _connection_checkboxes(at)[0].value is False
+
+
+def test_connection_checkbox_shows_a_not_found_error_without_crashing(monkeypatch):
+    from src import job_matching
+
+    _seed()
+    monkeypatch.setattr(job_matching, "set_connection", lambda record, has_connection: False)
+
+    at = AppTest.from_function(_render).run()
+    boxes = _connection_checkboxes(at)
+    at = boxes[0].set_value(True).run()
+
+    assert not at.exception
+    assert any("Couldn't find this match anymore" in e.value for e in at.error)
+    assert _connection_checkboxes(at)[0].value is False
+
+
+def test_connection_checkbox_does_not_retry_after_a_failed_save(monkeypatch):
+    # Regression guard: a checkbox is sticky by key across reruns (unlike
+    # this file's button-based handlers, which only fire on the exact run
+    # a click happens), so a failed save must not keep re-invoking
+    # set_connection on every later, unrelated rerun. The on_change
+    # callback resets the widget's own session_state value back to the
+    # stored value on failure, on the same rerun the failed click
+    # produced, so it can't fire again just because some other, unrelated
+    # widget on the page caused a rerun.
+    from src import job_matching
+
+    _seed()
+    calls = []
+
+    def fail_to_save(record, has_connection):
+        calls.append(has_connection)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(job_matching, "set_connection", fail_to_save)
+
+    at = AppTest.from_function(_render).run()
+    boxes = _connection_checkboxes(at)
+    at = boxes[0].set_value(True).run()  # boxes[0] is "High" (see test above)
+    assert len(calls) == 1
+    assert [b.value for b in _connection_checkboxes(at)] == [False, False]
+
+    # An unrelated rerun - dismissing "Low", not the "High" row whose
+    # checkbox just failed to save - must not re-fire set_connection for
+    # "High" just because the page reran.
+    dismiss_boxes = [b for b in at.button if b.key and b.key.startswith("match_dismiss_")]
+    low_dismiss = dismiss_boxes[1]
+    at = low_dismiss.click().run()
+    assert len(calls) == 1
+    # Dismissing drops "Low" out of the (default New-only) filter, leaving
+    # only "High"'s checkbox - still reverted to False.
+    assert [b.value for b in _connection_checkboxes(at)] == [False]
+
+
 def test_google_button_disabled_without_key(monkeypatch):
     monkeypatch.delenv(job_search_client.API_KEY_ENV_VAR, raising=False)
     at = AppTest.from_function(_render).run()
