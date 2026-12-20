@@ -8,13 +8,15 @@ One job:
     python scripts/add_match.py --source linkedin --company Acme --title "Backend Engineer" \
         --link https://www.linkedin.com/jobs/view/123/ --location "Tel Aviv" \
         --description "Full job description..." --detail "LinkedIn: Top job picks for you" \
-        --confirmed-open
+        --confirmed-open --connections
 
 Many at once, from a JSON file holding a list of objects with the same keys
 (company, title, link, location, salary, description, source_detail), plus
 an optional posting_status/posting_checked_at on any object you've already
 opened and confirmed yourself - nothing here infers "open" from --source
-alone, so a posting with neither key defaults to Unknown:
+alone, so a posting with neither key defaults to Unknown - and an optional
+connections key (true/false) for whether you have a LinkedIn connection at
+that company; omitted or false either way means no known connection:
 
     python scripts/add_match.py --source google --json data/agent/matches.json
 """
@@ -47,6 +49,13 @@ def main(argv: list[str] | None = None) -> dict:
     parser.add_argument("--description", default="")
     parser.add_argument("--detail", default="", help="where it was found, e.g. a search query")
     parser.add_argument(
+        "--connections",
+        action="store_true",
+        help="you have a LinkedIn connection at this company (e.g. the job page or company page showed "
+        "one). Only applies to a single job given via --company/--link, not --json - set connections "
+        "directly on whichever JSON objects it's true for instead.",
+    )
+    parser.add_argument(
         "--confirmed-open",
         action="store_true",
         help="you personally opened this single --company/--link job and confirmed it's still accepting "
@@ -60,6 +69,11 @@ def main(argv: list[str] | None = None) -> dict:
         parser.error(
             "--confirmed-open only applies to a single job via --company/--link, not --json - set "
             "posting_status/posting_checked_at directly on the JSON objects you've confirmed instead"
+        )
+    if args.connections and args.json:
+        parser.error(
+            "--connections only applies to a single job via --company/--link, not --json - set "
+            "connections directly on whichever JSON objects it's true for instead"
         )
 
     if args.json:
@@ -84,6 +98,8 @@ def main(argv: list[str] | None = None) -> dict:
         if args.confirmed_open:
             jobs[0]["posting_status"] = storage.POSTING_STATUS_OPEN
             jobs[0]["posting_checked_at"] = dt.date.today().isoformat()
+        if args.connections:
+            jobs[0]["connections"] = True
     else:
         parser.error("give --json, or at least --company or --link")
 

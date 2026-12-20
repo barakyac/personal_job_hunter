@@ -1741,6 +1741,57 @@ def test_add_match_script_rejects_confirmed_open_combined_with_json(tmp_path, ca
     assert "only applies to a single job" in capsys.readouterr().err
 
 
+def test_add_match_script_connections_flag_marks_the_record():
+    add_match.main(
+        [
+            "--source",
+            "linkedin",
+            "--company",
+            "Acme",
+            "--title",
+            "Backend Engineer",
+            "--link",
+            "https://www.linkedin.com/jobs/view/5/",
+            "--connections",
+        ]
+    )
+    [record] = storage.load_matched()
+    assert record["connections"] is True
+
+
+def test_add_match_script_without_connections_flag_defaults_to_false():
+    add_match.main(
+        [
+            "--source",
+            "linkedin",
+            "--company",
+            "Acme",
+            "--title",
+            "Backend Engineer",
+            "--link",
+            "https://www.linkedin.com/jobs/view/5/",
+        ]
+    )
+    [record] = storage.load_matched()
+    assert record["connections"] is False
+
+
+def test_add_match_script_json_file_carries_an_explicit_connection_through(tmp_path):
+    path = tmp_path / "jobs.json"
+    path.write_text(json.dumps([_job(connections=True)]), encoding="utf-8")
+    add_match.main(["--source", "linkedin", "--json", str(path)])
+    [record] = storage.load_matched()
+    assert record["connections"] is True
+
+
+def test_add_match_script_rejects_connections_combined_with_json(tmp_path, capsys):
+    path = tmp_path / "jobs.json"
+    path.write_text(json.dumps([_job()]), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        add_match.main(["--source", "google", "--json", str(path), "--connections"])
+    assert "only applies to a single job" in capsys.readouterr().err
+
+
 def test_add_match_script_reports_experience_filter_outcomes(tmp_path, capsys):
     # Regression guard: the CLI report used to silently omit these two
     # counts even though add_candidates() already tracked them - a live run

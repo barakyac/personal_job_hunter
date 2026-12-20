@@ -144,12 +144,23 @@ Claude itself parse the page, not from reading less of it.
    technology). `add_match.py` extracts and applies this itself in step 10 -
    you don't have to pre-filter by hand, but it's worth noticing so you're
    not surprised by what gets skipped.
+
+   While you're on the posting (or company) page, also check for a
+   connections signal - LinkedIn surfaces this near the company name as
+   something like "N connection works here", "N connections work here", or
+   "See how you're connected" with named mutual contacts. This is Claude's
+   own judgment call, not Qwen's - don't run this through
+   `extract_listings_ollama.py`. Record `true` for this candidate when you
+   see one, `false` (the default - don't write the key at all, same thing)
+   otherwise.
 9. **Write them to a file** at `data/agent/matches_<source>.json`: a list of
    `{company, title, link, location, salary, description, source_detail,
-   posting_status, posting_checked_at}`. Set `posting_status` to
-   `"Open for applications"` and `posting_checked_at` to today's date on
+   posting_status, posting_checked_at, connections}`. Set `posting_status`
+   to `"Open for applications"` and `posting_checked_at` to today's date on
    every job here - you only reach here having just confirmed it was open in
-   step 8, and that's the only thing that makes it Open.
+   step 8, and that's the only thing that makes it Open. Set `connections`
+   to `true` only for a candidate where step 8 actually saw a connections
+   signal; omit it (or set `false`) for every other candidate.
 10. **Add them:**
     ```bash
     python scripts/add_match.py --source linkedin --json data/agent/matches_linkedin.json
@@ -162,9 +173,10 @@ Claude itself parse the page, not from reading less of it.
     keywords, outside the experience range, experience-unclear - four
     separate reasons), how many you skipped opening outright as confirmed
     duplicates, and account for every company in the profile's list by name.
-    Also report, honestly, any page where Qwen's extraction failed or looked
-    wrong and you fell back to parsing it yourself - that's useful signal on
-    whether this skill is worth using again.
+    Also mention how many of the added matches carried a connections signal
+    (step 8/9). Also report, honestly, any page where Qwen's extraction
+    failed or looked wrong and you fell back to parsing it yourself - that's
+    useful signal on whether this skill is worth using again.
 
 ## Re-checking postings already tracked
 
@@ -212,6 +224,10 @@ couldn't tell), not a parsing task, so Qwen has no role here:
 - Always copy the full job description into every match verbatim via
   Claude's own read - never through Qwen, never blank, never shortened.
 - Skip closed postings - never add one to the JSON file.
+- Only mark `connections: true` when you actually saw a connections signal
+  ("N connection(s) work here", mutual contacts) on the page - never guess
+  or infer it from the company being well-known, big, or one the user has
+  mentioned before. When in doubt, leave it unset.
 - Read only. Never click Apply, Easy Apply, Save, message a recruiter, or
   change any LinkedIn setting.
 - Keep progress updates and the final report concise. Never paste

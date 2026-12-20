@@ -158,7 +158,16 @@ class JobValidator:
         to None (not "") in both of those cases - unscored-vs-scored
         callers (_fit_score_sort_key, the Saved/Matching Jobs UIs) already
         treat None and "" the same way, but score_matches's own tests pin
-        None specifically for a not-yet-scored match."""
+        None specifically for a not-yet-scored match.
+
+        `connections` (whether the user has a LinkedIn connection at this
+        company) isn't in MATCHED_COLUMNS - it's a plain bool, not a text
+        or numeric column, and to_text() would turn True/False into "" the
+        same way it does any non-string - so it's set separately below via
+        bool(), the same pattern as fit_score. A candidate that never
+        mentions it (every existing caller, and most add_match.py uses)
+        gets False, matching the manual checkbox's own default on the
+        Matching Jobs card."""
         record: dict[str, Any] = {col: "" for col in storage.MATCHED_COLUMNS}
         for col in storage.MATCHED_COLUMNS:
             if col == "fit_score":
@@ -170,6 +179,7 @@ class JobValidator:
             else:
                 record[col] = to_text(candidate.get(col)).strip()
         record["fit_score"] = to_number(candidate.get("fit_score"))
+        record["connections"] = bool(candidate.get("connections"))
         record["source"] = record["source"] or source
         record["date_found"] = record["date_found"] or dt.date.today().isoformat()
         record["match_status"] = storage.MATCH_STATUS_NEW

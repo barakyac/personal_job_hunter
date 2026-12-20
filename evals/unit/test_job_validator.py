@@ -227,6 +227,16 @@ def test_build_matched_record_keeps_a_numeric_required_years_min():
     assert record["required_years_min"] == 5
 
 
+def test_build_matched_record_carries_an_explicit_connection_through():
+    record = validator.build_matched_record({"company": "Acme", "title": "Engineer", "connections": True}, "src")
+    assert record["connections"] is True
+
+
+def test_build_matched_record_defaults_connections_to_false():
+    record = validator.build_matched_record({"company": "Acme", "title": "Engineer"}, "src")
+    assert record["connections"] is False
+
+
 def test_build_saved_record_does_not_crash_on_a_malformed_title():
     record = validator.build_saved_record({"company": "Acme", "title": ["Engineer"]})
     assert record["title"] == ""
