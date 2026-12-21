@@ -61,6 +61,10 @@ doesn't prove the page works.
 
 ## 4. Stop
 
+Leave the server running after you've verified the app - don't stop it by
+default. Only stop it when the user asks you to, or when you need the port
+free to relaunch with a code change:
+
 ```bash
 lsof -ti:8501 -sTCP:LISTEN | xargs -r kill
 ```
