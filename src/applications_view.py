@@ -17,7 +17,9 @@ _ALREADY_TRACKED_BUCKETS = {"saved": "Saved Jobs", "applied": "Applied Positions
 _ingestion_service = JobIngestionService()
 
 
-def _create_application(company: str, title: str, link: str, location: str, date_applied, status: str) -> dict:
+def _create_application(
+    company: str, title: str, link: str, location: str, date_applied, status: str, description: str
+) -> dict:
     candidate = {
         "company": company.strip(),
         "title": title.strip(),
@@ -27,6 +29,7 @@ def _create_application(company: str, title: str, link: str, location: str, date
         "date_applied": date_applied.isoformat(),
         "status": status,
         "notes": "",
+        "description": description.strip(),
     }
     return _ingestion_service.ingest_tracked_record(
         candidate, "applied", _ingestion_service.validator.build_applied_record
@@ -51,12 +54,13 @@ def _add_application_dialog() -> None:
     location = st.text_input("Location", key="add_app_location")
     date_applied = st.date_input("Date applied", value=date.today(), key="add_app_date")
     status = st.selectbox("Stage", options=storage.STATUS_OPTIONS, index=0, key="add_app_status")
+    description = st.text_area("Job description (optional)", key="add_app_description", height=150)
 
     if st.button("Add application", key="confirm_add_application_btn", type="primary"):
         if not company.strip():
             st.error("Company is required.")
             return
-        result = _create_application(company, title, link, location, date_applied, status)
+        result = _create_application(company, title, link, location, date_applied, status, description)
         if result["added"]:
             st.success(f"Added {company.strip()}.")
             st.rerun()

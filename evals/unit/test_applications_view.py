@@ -24,6 +24,7 @@ def test_add_application_button_opens_dialog_without_creating_anything():
     assert not at.exception
     assert storage.load_applied() == []
     assert at.text_input(key="add_app_company") is not None
+    assert at.text_area(key="add_app_description") is not None
     assert at.button(key="confirm_add_application_btn") is not None
 
 
@@ -35,13 +36,16 @@ def test_create_application_writes_the_record():
 
     from src import applications_view
 
-    applications_view._create_application("Acme", "Backend", "", "Remote", date(2026, 1, 2), "Applied")
+    applications_view._create_application(
+        "Acme", "Backend", "", "Remote", date(2026, 1, 2), "Applied", "Build cool stuff."
+    )
 
     applied = storage.load_applied()
     assert len(applied) == 1
     assert applied[0]["company"] == "Acme"
     assert applied[0]["status"] == "Applied"
     assert applied[0]["date_applied"] == "2026-01-02"
+    assert applied[0]["description"] == "Build cool stuff."
 
 
 def test_create_application_skips_a_duplicate_already_saved_without_duplicating():
@@ -52,7 +56,7 @@ def test_create_application_skips_a_duplicate_already_saved_without_duplicating(
     from src import applications_view
 
     result = applications_view._create_application(
-        "Acme", "Backend", "https://acme.example/1", "Remote", date(2026, 1, 2), "Applied"
+        "Acme", "Backend", "https://acme.example/1", "Remote", date(2026, 1, 2), "Applied", ""
     )
 
     assert result == {"added": False, "reason": "already_tracked", "already_tracked_in": "saved"}
