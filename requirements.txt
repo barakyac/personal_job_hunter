@@ -13,3 +13,8 @@ google-auth>=2.23
 google-auth-httplib2>=0.2
 streamlit-oauth>=0.1.14
 cryptography>=42.0
+
+# Optional, experimental - powers src/langchain_client.py's LangChain/Ollama
+# adapter. Uncomment to try it; llm_providers.py only registers that
+# provider when this package is actually installed.
+# langchain-ollama>=1.2

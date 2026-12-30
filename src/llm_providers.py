@@ -6,12 +6,19 @@ the same choice instead of being hardcoded to Ollama."""
 
 import os
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import streamlit as st
 from dotenv import set_key
 
 from src import anthropic_client, job_extract, ollama_client, openai_client
+
+langchain_client: ModuleType | None
+try:
+    from src import langchain_client  # type: ignore[no-redef]
+except ImportError:
+    langchain_client = None
 
 
 def env_path() -> Path:
@@ -65,6 +72,21 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "needs_key": "OPENAI_API_KEY",
     },
 }
+
+# Experimental, optional: only offered when langchain-ollama is installed
+# (see langchain_client.py's own docstring for why it isn't a hard
+# dependency yet). Mirrors the "Local (Ollama)" entry's model/fast_model
+# split since it's the same underlying models, just reached through
+# LangChain's ChatOllama instead of ollama_client's direct HTTP call.
+if langchain_client is not None:
+    PROVIDERS["Local (LangChain) [experimental]"] = {
+        "module": langchain_client,
+        "model": langchain_client.DEFAULT_MODEL,
+        "fast_model": job_extract.DEFAULT_MODEL,
+        "label": f"LangChain/Ollama {langchain_client.DEFAULT_MODEL}",
+        "fast_label": f"LangChain/Ollama {job_extract.DEFAULT_MODEL}",
+        "needs_key": None,
+    }
 
 DEFAULT_PROVIDER_NAME = "Local (Ollama)"
 
