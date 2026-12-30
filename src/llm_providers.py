@@ -20,6 +20,18 @@ try:
 except ImportError:
     langchain_client = None
 
+langchain_claude_client: ModuleType | None
+try:
+    from src import langchain_claude_client  # type: ignore[no-redef]
+except ImportError:
+    langchain_claude_client = None
+
+langchain_openai_client: ModuleType | None
+try:
+    from src import langchain_openai_client  # type: ignore[no-redef]
+except ImportError:
+    langchain_openai_client = None
+
 
 def env_path() -> Path:
     """Resolved fresh on every call, like src/storage.py's data_dir() - see
@@ -86,6 +98,29 @@ if langchain_client is not None:
         "label": f"LangChain/Ollama {langchain_client.DEFAULT_MODEL}",
         "fast_label": f"LangChain/Ollama {job_extract.DEFAULT_MODEL}",
         "needs_key": None,
+    }
+
+# Same deal for Claude/ChatGPT: each only offered once its langchain-*
+# package is installed, keeping the no-split fast_model/model convention
+# the original "Claude"/"ChatGPT" entries use.
+if langchain_claude_client is not None:
+    PROVIDERS["Claude [LangChain, experimental]"] = {
+        "module": langchain_claude_client,
+        "model": langchain_claude_client.DEFAULT_MODEL,
+        "fast_model": langchain_claude_client.DEFAULT_MODEL,
+        "label": f"LangChain/Claude ({langchain_claude_client.DEFAULT_MODEL})",
+        "fast_label": f"LangChain/Claude ({langchain_claude_client.DEFAULT_MODEL})",
+        "needs_key": "ANTHROPIC_API_KEY",
+    }
+
+if langchain_openai_client is not None:
+    PROVIDERS["ChatGPT [LangChain, experimental]"] = {
+        "module": langchain_openai_client,
+        "model": langchain_openai_client.DEFAULT_MODEL,
+        "fast_model": langchain_openai_client.DEFAULT_MODEL,
+        "label": f"LangChain/ChatGPT ({langchain_openai_client.DEFAULT_MODEL})",
+        "fast_label": f"LangChain/ChatGPT ({langchain_openai_client.DEFAULT_MODEL})",
+        "needs_key": "OPENAI_API_KEY",
     }
 
 DEFAULT_PROVIDER_NAME = "Local (Ollama)"

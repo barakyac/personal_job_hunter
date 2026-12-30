@@ -14,7 +14,10 @@ google-auth-httplib2>=0.2
 streamlit-oauth>=0.1.14
 cryptography>=42.0
 
-# Optional, experimental - powers src/langchain_client.py's LangChain/Ollama
-# adapter. Uncomment to try it; llm_providers.py only registers that
-# provider when this package is actually installed.
+# Optional, experimental - power the LangChain adapters in src/langchain_client.py
+# (Ollama), src/langchain_claude_client.py (Claude), and
+# src/langchain_openai_client.py (ChatGPT). Uncomment any to try it;
+# llm_providers.py only registers a provider when its package is installed.
 # langchain-ollama>=1.2
+# langchain-anthropic>=1.0
+# langchain-openai>=1.0
