@@ -21,3 +21,7 @@ cryptography>=42.0
 # langchain-ollama>=1.2
 # langchain-anthropic>=1.0
 # langchain-openai>=1.0
+
+# Optional, experimental - powers scripts/langgraph_match_pipeline.py, a
+# LangGraph learning exercise (not used by the app itself).
+# langgraph>=1.3
