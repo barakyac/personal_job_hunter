@@ -73,9 +73,7 @@ def chat(messages: list[dict], model: str = DEFAULT_MODEL, timeout: float = 300)
 
 
 def chat_json(system: str, user: str, model: str = DEFAULT_MODEL, timeout: float = 300) -> dict:
-    content = _invoke(
-        [{"role": "system", "content": system}, {"role": "user", "content": user}], model, timeout
-    )
+    content = _invoke([{"role": "system", "content": system}, {"role": "user", "content": user}], model, timeout)
     # Same shared validation ollama_client/anthropic_client/openai_client use -
     # see llm_errors.parse_json_object's own docstring for why.
     return llm_errors.parse_json_object(content, LangChainClaudeError, "LangChain/Claude")

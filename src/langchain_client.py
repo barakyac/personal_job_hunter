@@ -52,9 +52,7 @@ def _invoke(messages: list[dict], model: str, timeout: float, json_mode: bool) -
     except ollama.ResponseError as exc:
         raise LangChainError(f"Ollama rejected the request (via LangChain): {exc}") from exc
     except httpx.HTTPError as exc:
-        raise LangChainError(
-            f"Could not reach Ollama at {_BASE_URL} (is `ollama serve` running?): {exc}"
-        ) from exc
+        raise LangChainError(f"Could not reach Ollama at {_BASE_URL} (is `ollama serve` running?): {exc}") from exc
     content = response.content
     # response.content is typed to allow multimodal content blocks, but a
     # plain-text chat model like this one always returns a string.

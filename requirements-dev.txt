@@ -4,3 +4,13 @@ pytest-cov>=5.0
 ruff==0.17.6
 mypy>=1.13
 pip-audit>=2.7
+
+# Needed only to run evals/unit/test_langchain_*.py, which exercise the
+# optional adapters in src/langchain_client.py, src/langchain_claude_client.py
+# and src/langchain_openai_client.py with mocks (no real network/Ollama
+# calls). These stay commented out of requirements.txt itself since the
+# adapters are optional for end users - see that file's own comment.
+ollama>=0.4
+langchain-ollama>=1.2
+langchain-anthropic>=1.0
+langchain-openai>=1.0
